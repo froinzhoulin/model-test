@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>模型测试系统 · 控制台</title>
+  <link rel="stylesheet" href="/assets/admin.css">
+</head>
+<body data-page="console" data-active-view="overview">
+<main>
+  <header class="page-heading">
+    <div class="heading-copy"><span class="page-symbol" id="page-symbol" aria-hidden="true"></span><div><h1 id="page-title" tabindex="-1">测试概览</h1><p id="page-description">查看模型接入、题集覆盖与最近的测试结果。</p></div></div>
+    <div class="page-actions">
+      <a class="btn btn-primary" id="header-new-test" href="/#experiment"><span data-icon="plus"></span>新建测试</a>
+      <button class="btn" id="refresh" type="button"><span data-icon="refresh"></span>刷新数据</button>
+    </div>
+    <svg class="bench-art" viewBox="0 0 344 160" fill="none" aria-hidden="true" focusable="false">
+      <g stroke="#b9e1ff" stroke-width="1.2" stroke-linejoin="round">
+        <path d="m14 112 25-12 23 11 31-15m154 4 29 14 32-16m-60-20 28 13 49-24m-240 7-23-11-24 11" opacity=".85"/>
+        <circle cx="12" cy="113" r="3"/><circle cx="310" cy="97" r="3"/><circle cx="327" cy="66" r="3"/>
+        <path d="M61 31v7m-3.5-3.5h7m238 90v7m-3.5-3.5h7" opacity=".65"/>
+      </g>
+      <path d="m86 104 82-39 84 39-82 40z" fill="#89c6ff"/><path d="m86 104 84 40v7l-84-40z" fill="#65a9f5"/><path d="m170 144 82-40v7l-82 40z" fill="#4a96eb"/>
+      <path d="m86 81 82-39 84 39-82 40z" fill="#bbddff"/><path d="m86 81 84 40v7l-84-40z" fill="#92c6ff"/><path d="m170 121 82-40v7l-82 40z" fill="#72b3fa"/>
+      <path d="m86 57 82-39 84 39-82 40z" fill="#f6fbff"/><path d="m86 57 84 40v8L86 65z" fill="#d4eaff"/><path d="m170 97 82-40v8l-82 40z" fill="#a8d5ff"/>
+      <g transform="matrix(1 .47 -1 .48 168 26)" stroke-linecap="round">
+        <rect x="6" y="7" width="12" height="12" rx="2" fill="#3285dd"/><path d="m9 13 2 2 4-5" stroke="white" stroke-width="1.8"/>
+        <path d="M26 13h31" stroke="#4f9ce9" stroke-width="4"/>
+        <rect x="6" y="27" width="12" height="12" rx="2" fill="#3285dd"/><path d="m9 33 2 2 4-5" stroke="white" stroke-width="1.8"/>
+        <path d="M26 33h22" stroke="#75b3ed" stroke-width="4"/>
+        <rect x="6" y="47" width="12" height="12" rx="2" stroke="#8dbde9" stroke-width="2"/><path d="M26 53h28" stroke="#bedcf5" stroke-width="4"/>
+      </g>
+    </svg>
+  </header>
+  <div class="errbox" id="run-error" role="alert" hidden></div>
+
+  <section data-view="overview" aria-label="测试概览">
+    <div class="overview-stats">
+      <div class="stat"><div class="stat-label">已接入模型<span data-icon="models"></span></div><div class="stat-value"><b id="overview-model-count">—</b><span>个</span></div><div class="stat-caption" id="overview-model-note">正在读取模型配置</div></div>
+      <div class="stat"><div class="stat-label">日常测试题集<span data-icon="experiment"></span></div><div class="stat-value"><b id="suite-total">—</b><span>道</span></div><div class="stat-caption">覆盖五个能力维度</div></div>
+      <div class="stat"><div class="stat-label">已保存运行<span data-icon="history"></span></div><div class="stat-value"><b id="overview-run-count">—</b><span>次</span></div><a class="stat-caption" href="/#history">查看运行记录</a></div>
+      <div class="stat"><div class="stat-label">当前测试状态<span data-icon="activity"></span></div><div class="stat-value"><b class="stat-status" id="overview-run-state">就绪</b></div><a class="stat-caption" id="overview-run-link" href="/#experiment">配置并开始一次测试</a></div>
+    </div>
+    <div class="overview-grid">
+      <section class="panel panel-flush">
+        <div class="section-head"><div><h2>最近测试</h2><p>最近五次运行的模型表现与报告</p></div><a class="btn btn-sm btn-text" href="/#history">全部记录<span data-icon="chevron"></span></a></div>
+        <div class="table-wrap" id="overview-history"><div class="empty">正在读取测试记录…</div></div>
+        <div class="table-note">每次运行独立保存测试条件、逐题结果和执行证据。</div>
+      </section>
+      <div class="overview-aside">
+        <section class="panel"><div class="section-head"><h2>题集覆盖</h2><span class="status-badge info">日常题集</span></div><div id="dimension-overview"></div><p class="suite-caption"><b id="suite-seeded">—</b> 道参数化题目 · <b id="suite-applied">—</b> 道应用场景题</p></section>
+        <section class="panel"><h2>常用入口</h2><div class="quick-links">
+          <a href="/#models"><span class="quick-icon" data-icon="models"></span><span>接入和管理模型<small>配置供应商，检查模型连接</small></span><span data-icon="chevron"></span></a>
+          <a href="/#experiment"><span class="quick-icon" data-icon="experiment"></span><span>创建测试计划<small>选择题集与采样条件</small></span><span data-icon="chevron"></span></a>
+          <a href="/selection"><span class="quick-icon" data-icon="selection"></span><span>比较模型表现<small>按业务场景调整评分权重</small></span><span data-icon="chevron"></span></a>
+        </div></section>
+      </div>
+    </div>
+  </section>
+
+  <section data-view="models" id="models" aria-label="模型管理" hidden>
+    <section class="panel panel-flush">
+      <div class="section-head"><div><h2>模型连接</h2><p>支持云端兼容接口、Anthropic 和本地 Ollama</p></div><button class="btn btn-primary" id="add-btn" type="button"><span data-icon="plus"></span>添加模型</button></div>
+      <div class="toolbar"><div class="toolbar-left"><label class="search-box"><span data-icon="search"></span><input id="model-search" type="search" placeholder="搜索名称、模型或接口" aria-label="搜索模型"></label><select class="filter-select" id="model-provider-filter" aria-label="筛选供应商协议"><option value="">全部协议</option><option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic</option><option value="ollama">Ollama</option><option value="mock">Mock</option></select></div><span class="count" id="modelcount">0 个模型</span></div>
+      <div class="table-wrap"><table class="model-table"><thead><tr><th>模型名称</th><th>协议</th><th>模型与接口</th><th>配置状态</th><th>操作</th></tr></thead><tbody id="model-list"></tbody></table></div>
+    </section>
+    <p class="note config-location">配置文件：<code id="cfgpath2">config/models.json</code></p>
+  </section>
+
+  <section data-view="experiment" id="experiment" aria-label="配置测试" hidden>
+    <section class="panel preset-panel" aria-labelledby="preset-title">
+      <div class="section-head"><div><h2 id="preset-title">测试模板</h2><p>保存常用测试条件，或从历史记录复制一次测试。</p></div><button class="btn btn-sm" id="draft-reset" type="button">重置草稿</button></div>
+      <div class="preset-row"><label for="preset-select">已保存模板</label><select class="select" id="preset-select"><option value="">选择模板…</option></select><button class="btn" id="preset-load" type="button" disabled>加载模板</button><button class="btn btn-text btn-danger" id="preset-delete" type="button" disabled>删除</button></div>
+      <div class="preset-row"><label for="preset-name">模板名称</label><input class="input" id="preset-name" maxlength="60" placeholder="例如：日常快速检查"><button class="btn" id="preset-save" type="button">另存为模板</button><button class="btn btn-text" id="preset-update" type="button" disabled>更新所选模板</button></div>
+      <p class="note" id="preset-message" role="status">模板保存运行参数和模型引用。</p>
+      <p class="hint" id="draft-status" role="status">修改后自动保存草稿，刷新页面可继续编辑。</p>
+    </section>
+    <div class="plan-notice" id="plan-notice" role="status" hidden><p id="plan-notice-text"></p><button class="btn btn-sm" id="plan-drop-missing" type="button" hidden>移除缺失模型</button></div>
+    <div class="plan-notice" id="task-scope" hidden><p id="task-scope-text"></p><button class="btn btn-sm" id="task-scope-clear" type="button">取消指定题目</button></div>
+    <div class="experiment-layout">
+      <div>
+        <section class="panel">
+          <div class="section-head"><h2>测试范围</h2><span class="count" id="taskcount"></span></div>
+          <div class="field"><label for="r-profile">测试方案</label><select class="select" id="r-profile"><option value="full">完整评测 · 覆盖五个能力维度</option><option value="quick">快速检查 · 每个维度 2 题</option><option value="challenge">应用挑战 · 难题与应用场景</option><option value="project">项目修复 · 多文件补丁与回归测试</option><option value="holdout">独立留出 · 五维新场景</option></select><p class="plan-hint" id="profile-hint">覆盖全部日常题型，适合建立模型能力基线。</p></div>
+          <div class="field"><span class="field-label" id="run-models-label">参与测试的模型</span><div class="checks" id="run-models" role="group" aria-labelledby="run-models-label"></div></div>
+          <div class="field"><span class="field-label" id="run-dims-label">能力维度</span><div class="checks" id="run-dims" role="group" aria-labelledby="run-dims-label"></div></div>
+        </section>
+        <section class="panel">
+          <div class="section-head"><div><h2>采样与复测</h2><p>重复采样观察稳定性，更换种子检验题目变体。</p></div></div>
+          <div class="runrow">
+            <div class="field"><label for="r-repeat">每题采样次数</label><input class="input" id="r-repeat" type="number" min="1" max="100" value="3"></div>
+            <div class="field"><label for="r-temp">温度</label><input class="input" id="r-temp" type="number" min="0" max="2" step="0.1" value="0"></div>
+            <div class="field"><label for="r-seed">题目种子</label><input class="input" id="r-seed" type="number" step="1" value="20260101"></div>
+          </div>
+          <div class="field seed-field"><label for="r-seeds">多种子复测 <span class="subtle">（可选）</span></label><input class="input" id="r-seeds" placeholder="例如 11,22,33；最多 10 个不重复整数"><p class="hint">填写后按多个种子运行，覆盖上面的单个种子。</p></div>
+        </section>
+        <details class="panel advanced-settings"><summary>运行预算 <span>并发、输出上限与超时</span></summary><div class="advanced-content">
+          <p class="group-help">应用于所有选中模型，并记录在测试报告中。</p>
+          <div class="runrow">
+            <div class="field"><label for="r-conc">并发数</label><input class="input" id="r-conc" type="number" min="1" max="32" value="3"></div>
+            <div class="field"><label for="r-tokens">输出令牌上限</label><input class="input" id="r-tokens" type="number" min="1" value="8192"></div>
+            <div class="field"><label for="r-retries">失败重试次数</label><input class="input" id="r-retries" type="number" min="0" max="10" value="1"></div>
+            <div class="field"><label for="r-request-timeout">请求超时（秒）</label><input class="input" id="r-request-timeout" type="number" min="0.001" max="3600" step="0.001" value="60"></div>
+            <div class="field"><label for="r-task-timeout">整题超时（秒）</label><input class="input" id="r-task-timeout" type="number" min="0.001" max="3600" step="0.001" value="180"></div>
+          </div>
+        </div></details>
+      </div>
+      <aside class="panel plan-summary" aria-label="本次测试计划">
+        <h2>本次测试计划</h2><dl><div><dt>测试方案</dt><dd id="plan-profile">完整评测</dd></div><div><dt>参与模型</dt><dd id="plan-models">—</dd></div><div><dt>每个模型题目数</dt><dd id="plan-tasks">—</dd></div><div><dt>每题采样</dt><dd id="plan-repeat">3 次</dd></div></dl>
+        <div class="plan-total"><span>计划采样总数</span><b id="plan-samples">—</b></div>
+        <span id="estimate" aria-live="polite"></span>
+        <button class="btn btn-primary" id="run-btn" type="button"><span data-icon="experiment"></span>开始测试</button>
+        <div id="preflight-status" class="note" role="status">启动前检查运行预算和执行环境。</div>
+        <div class="protocol-note"><b>测试会调用选中的模型</b>工具调用和失败重试可能增加请求次数。测试报告会保留每次采样的结果。</div>
+      </aside>
+    </div>
+  </section>
+
+  <section data-view="activity" aria-label="运行监控" hidden>
+    <div class="panel empty" id="activity-empty"><span data-icon="activity"></span><h2>暂无运行中的测试</h2><p>创建测试后，可在这里查看进度与每一步执行日志。</p><a class="btn btn-primary" href="/#experiment">新建测试</a></div>
+    <div class="panel" id="activity-panel" hidden>
+      <div class="monitor-top"><div><h2 id="active-run-title">当前测试</h2><small id="active-run-id"></small></div><button class="btn btn-danger" id="stop-btn" type="button" hidden>停止测试</button></div>
+      <div class="progress" id="progress" hidden>
+        <div class="barline"><i id="bar" style="width:0%"></i></div>
+        <div class="progmeta"><span id="prog-text">0 / 0</span><span id="prog-time">0.0s</span></div>
+        <details class="recent-results"><summary>最近完成的题目</summary><ul class="feed" id="feed"></ul></details>
+        <section class="run-log" aria-labelledby="log-heading"><h3 id="log-heading">执行日志</h3><p class="hint">按实际发生顺序记录请求、工具调用和判分。推理说明在接口响应返回后显示。</p>
+          <div class="log-toolbar"><label for="log-model">模型</label><select id="log-model"><option value="">全部模型</option></select><label for="log-kind">内容</label><select id="log-kind"><option value="">全部步骤</option><option value="tool">工具调用</option><option value="reasoning">推理说明</option><option value="error">错误与失败</option></select><a id="log-download" hidden download>下载执行日志</a></div>
+          <p class="hint" id="log-count" role="status"></p><div id="log-events" class="log-events" aria-label="执行步骤"></div>
+        </section>
+      </div>
+      <div class="summary" id="summary" hidden><table class="sum"><thead><tr><th>模型</th><th class="num">总分</th><th class="num">通过</th><th>报告</th></tr></thead><tbody id="sum-body"></tbody></table><div class="files" id="files"></div></div>
+    </div>
+    <p class="note">测试在服务端运行，离开页面后会继续执行。停止测试会取消在途请求并结束后续采样。</p>
+  </section>
+
+  <section data-view="history" id="history" aria-label="运行记录" hidden>
+    <section class="panel panel-flush">
+      <div class="section-head"><div><h2>测试运行记录</h2><p>查询全部已保存记录，查看报告或复用测试计划</p></div><a class="btn btn-sm" href="/compare"><span data-icon="compare"></span>回归比较</a></div>
+      <div class="toolbar"><div class="toolbar-left"><label class="search-box"><span data-icon="search"></span><input id="history-search" type="search" placeholder="搜索运行编号或模型名称" aria-label="搜索运行记录"></label><select class="filter-select" id="history-model" aria-label="筛选历史模型"><option value="">全部模型</option></select><select class="filter-select" id="history-source" aria-label="筛选测试数据类型"><option value="">全部数据</option><option value="real">实测数据</option><option value="mock">含模拟数据</option></select><label class="date-filter">开始日期<input class="input" id="history-from" type="date"></label><label class="date-filter">结束日期<input class="input" id="history-to" type="date"></label><button class="btn btn-sm" id="history-reset" type="button">重置筛选</button></div></div>
+      <p class="history-message" id="history-message" role="status" hidden></p>
+      <div class="table-wrap" id="history-list"><div class="empty">正在读取测试记录…</div></div>
+      <div class="pagination"><span class="count" id="history-count" role="status"></span><div class="pagination-actions"><label>每页<select class="filter-select" id="history-page-size" aria-label="每页记录数"><option value="12">12 条</option><option value="24">24 条</option><option value="50">50 条</option></select></label><button class="btn btn-sm" id="history-prev" type="button" disabled>上一页</button><span id="history-page" aria-live="polite">1 / 1</span><button class="btn btn-sm" id="history-next" type="button" disabled>下一页</button></div></div>
+    </section>
+  </section>
+  <section class="analysis-page" data-view="selection" aria-label="模型选型" hidden>
+<section class="panel"><div class="section-head"><h2>选择测试与应用场景</h2><span class="count">使用已保存的测试数据</span></div><div class="controls"><label>测试运行<select id="run" aria-label="测试运行"></select></label><label>应用场景<select id="scenario"><option value="general">通用助手</option><option value="coding">编码与修复</option><option value="agent">代理与工具流</option><option value="custom">自定义权重</option></select></label></div><div class="picker-footer"><span id="selection-runs-count" class="note" role="status"></span><button class="btn btn-sm" id="selection-runs-more" type="button" hidden>加载更早记录</button></div></section>
+  <section class="panel"><h2>评分权重</h2><p class="group-help">按使用场景调整关注点，修改后实时更新比较结果。</p><div class="weights"><label>能力<input id="ability" type="number" min="0" max="100" value="45"></label><label>稳定性<input id="stability" type="number" min="0" max="100" value="25"></label><label>延迟<input id="latency" type="number" min="0" max="100" value="15"></label><label>成本<input id="cost" type="number" min="0" max="100" value="15"></label></div><p id="weight-note" class="muted"></p></section>
+  <section class="panel"><div class="section-head"><h2>模型对比</h2><a class="btn btn-sm" href="/#history">查看运行记录</a></div><p id="notice" role="status"></p><div class="scroll"><table><thead><tr><th>模型</th><th>加权分</th><th>能力</th><th>稳定性</th><th>延迟中位数</th><th>每次成功预估成本</th><th>证据</th></tr></thead><tbody id="rows"></tbody></table></div><p class="note">能力为已测维度的等权分。排名要求完成全部计划题；稳定性权重大于零时要求逐题重复采样；成本要求完整用量、已配置单价和同一币种。延迟与成本按本次运行可比较模型的相对位置换算，缺失的加权指标不参与排名。</p></section>
+  </section>
+  <section class="analysis-page" data-view="compare" aria-label="回归比较" hidden>
+<section class="panel"><div class="section-head"><div><h2>选择对照测试</h2><p>使用已保存的运行结果，比较过程不会调用模型。</p></div></div><div class="choose"><label>基线运行<select id="before"></select></label><label>新运行<select id="after"></select></label><button class="btn btn-primary" id="compare" disabled><span data-icon="compare"></span>比较结果</button></div><div class="picker-footer"><span id="compare-runs-count" class="note" role="status"></span><button class="btn btn-sm" id="compare-runs-more" type="button" hidden>加载更早记录</button></div></section>
+  <div class="comparison-toolbar"><label><input type="checkbox" id="changed">只看有变化的题目</label><button class="btn btn-sm" id="export" hidden>导出比较 JSON</button></div>
+  <p id="status" role="status">正在读取历史运行…</p><div id="result"></div>
+  </section>
+</main>
+<dialog class="form-dialog" id="model-dialog" aria-labelledby="form-title">
+  <div class="dialog-heading"><span class="dialog-symbol" data-icon="models" aria-hidden="true"></span><h2 id="form-title">添加模型</h2><button class="icon-button" type="button" id="form-close" aria-label="关闭模型配置"><span data-icon="close"></span></button></div>
+    <form class="form" id="model-form" hidden>
+
+      <div class="field">
+        <label for="f-provider">供应商协议</label>
+        <select class="select" id="f-provider">
+          <option value="openai">OpenAI 兼容（OpenAI / DeepSeek / 通义 / vLLM …）</option>
+          <option value="anthropic">Anthropic 原生</option>
+          <option value="ollama">本地 Ollama</option>
+          <option value="mock">Mock（离线自测）</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="f-baseurl">接口地址 baseUrl</label>
+        <input class="input" id="f-baseurl" placeholder="https://api.openai.com/v1" autocomplete="off">
+        <div class="hint" id="baseurl-hint">OpenAI 兼容填到 /v1；Ollama 填根地址</div>
+      </div>
+
+      <div class="field">
+        <label for="f-apikey">API Key</label>
+        <input class="input" id="f-apikey" type="password" placeholder="sk-..." autocomplete="off">
+        <div class="hint" id="apikey-hint">留空表示不修改已保存的 Key；也可以填 <code>${ENV_VAR}</code> 引用环境变量</div>
+      </div>
+
+      <div class="field">
+        <label for="f-model">模型名</label>
+        <div class="row">
+          <input class="input" id="f-model" placeholder="gpt-4o-mini" autocomplete="off">
+          <button class="btn" type="button" id="discover-btn" style="flex:0 0 auto">拉取列表</button>
+        </div>
+        <select class="select" id="model-picker" aria-label="从已加载的模型列表选择" style="margin-top:8px;width:100%" hidden>
+          <option value="">选择已加载的模型…</option>
+        </select>
+        <div class="hint" id="discover-hint">点「拉取列表」从供应商读取可用模型名</div>
+      </div>
+
+      <div class="field">
+        <label for="f-label">显示名称</label>
+        <input class="input" id="f-label" placeholder="留空则用模型名" autocomplete="off">
+      </div>
+      <details class="pricing-settings">
+        <summary>费用估算 <span>可选</span></summary>
+        <p class="group-help">填写供应商单价；留空时费用显示为未知。单位为每百万 token。</p>
+        <label for="f-price-in">每百万输入 token 单价（可选）</label>
+        <input class="input" id="f-price-in" type="number" min="0" step="any">
+        <label for="f-price-out">每百万输出 token 单价（可选）</label>
+        <input class="input" id="f-price-out" type="number" min="0" step="any">
+        <label for="f-currency">币种</label>
+        <select class="select" id="f-currency"><option>USD</option><option>CNY</option></select>
+      </details>
+
+      <div class="msg" id="form-msg"></div>
+
+      <div class="foot">
+        <button class="btn" type="button" id="test-btn">试连</button>
+        <button class="btn" type="button" id="cancel-btn">取消</button>
+        <button class="btn btn-primary" type="submit" id="save-btn">保存</button>
+      </div>
+      <div class="msg" id="test-msg"></div>
+    </form>
+</dialog>
+<script src="/assets/admin.js"></script>
+<script src="/assets/console.js"></script>
+<script src="/assets/run-picker.js"></script>
+<script src="/assets/selection.js"></script>
+<script src="/assets/compare.js"></script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+{
+  "models": [
+    {
+      "id": "mock-strong",
+      "label": "Mock 强模型（参考实现）",
+      "provider": "mock",
+      "model": "mock-strong",
+      "params": { "passRate": 1 },
+      "notes": "离线回放参考实现，用于对比基准"
+    },
+    {
+      "id": "mock-flaky",
+      "label": "Mock 波动模型（~75%）",
+      "provider": "mock",
+      "model": "mock-flaky",
+      "params": { "passRate": 0.75, "flaky": true },
+      "notes": "离线模拟存在波动的中等模型，便于观察重复采样与区分度"
+    },
+    {
+      "id": "mock-weak",
+      "label": "Mock 弱模型（~45%）",
+      "provider": "mock",
+      "model": "mock-weak",
+      "params": { "passRate": 0.45 },
+      "notes": "离线模拟较弱模型，用于展示多模型报告排版与对比"
+    }
+  ],
+  "run": {
+    "concurrency": 4,
+    "temperature": 0,
+    "outputDir": "reports",
+    "seed": 20260101
+  }
+}

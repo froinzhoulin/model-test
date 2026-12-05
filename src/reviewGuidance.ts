@@ -1,0 +1,46 @@
+/** Human-selected shortcuts. These are review prompts, never automatic verdicts. */
+export const REVIEW_REASONS = [
+  { id: 'requirements_met', verdict: 'correct', state: 'passed', label: '答案符合要求',
+    template: '已对照题目要求与本次模型原文，确认答案符合要求，认可自动判定通过。' },
+  { id: 'content_error', verdict: 'correct', state: 'failed', label: '内容或计算错误',
+    template: '已核对原文，确认存在内容或计算错误，认可本次未通过判定。\n核对的判分依据：{{detail}}' },
+  { id: 'missing_requirement', verdict: 'correct', state: 'failed', label: '未完成作答或遗漏要求',
+    template: '已核对原文，答案未完成题目要求，缺少必要结果或步骤，认可本次未通过判定。\n核对的判分依据：{{detail}}' },
+  { id: 'format_violation', verdict: 'correct', state: 'failed', label: '违反明确格式要求',
+    template: '已核对题目中的明确格式要求，确认输出不符合要求，认可本次未通过判定。\n核对的判分依据：{{detail}}' },
+  { id: 'tool_constraint', verdict: 'correct', state: 'failed', dimension: 'tools', label: '工具调用不符合要求',
+    template: '已核对调用顺序、参数与工具返回，确认工具使用不符合题目要求。\n核对的判分依据：{{detail}}' },
+  { id: 'execution_confirmed', verdict: 'correct', state: 'execution', label: '确认执行失败记录',
+    template: '已核对执行记录，认可本次失败分类；不据此判断答案能力。\n执行记录：{{detail}}' },
+  { id: 'equivalent_answer', verdict: 'misjudged', state: 'failed', label: '等价答案被拒绝',
+    template: '答案使用了等价表达，应判通过。\n关键证据：【待补充：等价表述与对应的题目要求】。\n原判分依据：{{detail}}' },
+  { id: 'extra_requirement', verdict: 'misjudged', state: 'failed', label: '扣分条件超出题意',
+    template: '判分器增加了题目未要求的条件，应判通过。\n关键证据：【待补充：额外扣分条件及题目原要求】。\n原判分依据：{{detail}}' },
+  { id: 'missed_error', verdict: 'misjudged', state: 'passed', label: '错误答案被放过',
+    template: '模型答案存在错误，应判未通过。\n关键证据：【待补充：错误原文与正确结果】。' },
+  { id: 'missed_constraint', verdict: 'misjudged', state: 'passed', label: '漏检格式或约束',
+    template: '模型输出违反题目中的明确约束，应判未通过。\n关键证据：【待补充：违反的约束与对应原文】。' },
+  { id: 'ambiguous_requirement', verdict: 'disputed', state: 'any', label: '题意或规则有歧义',
+    template: '暂不能确定判分结论，题意或评分规则存在歧义。\n需澄清：【待补充：有歧义的条款与不同解释】。' },
+  { id: 'partial_score', verdict: 'disputed', state: 'answer', label: '部分分数有争议',
+    template: '通过与否暂不修改，但部分得分或扣分幅度需要复核。\n争议点：【待补充：具体扣分项与理由】。' },
+  { id: 'missing_evidence', verdict: 'disputed', state: 'any', label: '证据不足',
+    template: '现有记录不足以确认判分结论。\n缺少：【待补充：需要补充的输出、调用记录或评分依据】。' },
+  { id: 'execution_unresolved', verdict: 'disputed', state: 'execution', label: '执行失败，无法判断答案',
+    template: '本次出现接口或执行失败，现有证据无法判断完整答案是否符合要求；应补全执行记录或重试后复核。\n执行记录：{{detail}}' },
+  { id: 'grader_exception', verdict: 'disputed', state: 'grader', label: '判分器异常，需重判',
+    template: '判分器执行异常，本次分数不足以代表答案质量；需修复判分器后重判。\n异常记录：{{detail}}' },
+] as const
+
+export type ReviewReasonCode = typeof REVIEW_REASONS[number]['id']
+
+export const REVIEW_CHECKS = {
+  reasoning: ['核对数值、单位、取整和全部约束。', '区分等价表达、明确结论与猜测。'],
+  instruction: ['逐项核对必填字段、禁止内容、格式和长度要求。', '只有题目明确要求的格式，才应作为扣分依据。'],
+  coding: ['先确认执行环境正常，再查看失败用例及其输入输出。', '检查边界条件、返回类型和是否修改输入，不能只看代码表面。'],
+  context: ['核对原文事实、版本先后与最终生效状态。', '区分原文支持的信息与模型自行补充的内容。'],
+  tools: ['对照时间线核对调用顺序、参数和工具返回。', '最终答案应有工具结果支持；同时检查重复操作和错误恢复。'],
+  execution: ['先确认接口、运行环境和输出是否完整，避免把执行失败当成答案错误。', '证据不完整时可选“有争议”，待补全记录后再判断。'],
+  grader: ['先查看判分器的异常记录，确认是否实际完成判分。', '异常分数不能直接代表答案质量，可标记“有争议”后重判。'],
+  general: ['对照题目要求、模型原文和具体扣分项逐项核对。', '选择“误判”时，补充一处足以支持改判的关键证据。'],
+}

@@ -1,0 +1,17 @@
+{
+  "models": [
+    {
+      "id": "mock-reference",
+      "label": "Mock 参考实现",
+      "provider": "mock",
+      "model": "mock-reference",
+      "notes": "按题集内置脚本作答，用于离线验证流水线与判定器"
+    }
+  ],
+  "run": {
+    "concurrency": 4,
+    "temperature": 0,
+    "outputDir": "reports",
+    "seed": 20260101
+  }
+}

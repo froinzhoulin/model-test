@@ -1,0 +1,35 @@
+{
+  "name": "model-test",
+  "version": "0.1.0",
+  "private": true,
+  "description": "零依赖的多模型能力评测台：推理、指令遵循、编码、长上下文、工具调用",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test --test-isolation=none tests/engine.test.ts tests/adversarial.test.ts tests/grader.test.ts tests/hard.test.ts tests/repeat.test.ts tests/providers.test.ts tests/report-dom.test.ts tests/console.test.ts tests/console-ui.test.ts tests/analysis.test.ts tests/applied.test.ts tests/audit-fixes.test.ts tests/trust.test.ts tests/round-two.test.ts tests/round-three.test.ts tests/grader-audit.test.ts tests/selection-page.test.ts tests/review-audit.test.ts tests/trace.test.ts tests/report-review-ui.test.ts tests/python-wasi.test.ts tests/cleanup.test.ts tests/security-resources.test.ts",
+    "smoke": "node src/cli.ts run --config config/models.mock.json",
+    "demo": "node src/cli.ts run --config config/models.demo.json",
+    "init": "node src/cli.ts init",
+    "serve": "node src/cli.ts serve",
+    "doctor": "node src/cli.ts doctor",
+    "tasks": "node src/cli.ts tasks",
+    "report": "node src/cli.ts report",
+    "rejudge": "node src/cli.ts rejudge",
+    "calibrate": "node src/cli.ts calibrate",
+    "analyze": "node src/cli.ts analyze",
+    "verify:sandbox": "node scripts/verify-sandbox.ts",
+    "setup:python": "node scripts/setup-python-wasi.ts",
+    "regress": "node src/cli.ts regress",
+    "cleanup": "node scripts/cleanup.ts",
+    "audit:graders": "node --test tests/grader-audit.test.ts"
+  },
+  "bin": {
+    "model-test": "./src/cli.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/froinzhoulin/model-test.git"
+  }
+}

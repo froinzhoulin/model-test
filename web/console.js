@@ -1,0 +1,783 @@
+(function () {
+  var state = null;
+  var editingId = null;
+  var pollTimer = null;
+  var isRunning = false;
+  var isStarting = false;
+  var historyRuns = [];
+  var historyPage = 1, historyPages = 1, historyRequest = 0, overviewRequest = 0, historySearchTimer;
+  var presets = [], presetBusy = false, presetsRequest = 0, draftReady = false, appliedPlan = false;
+  var planTaskIds, planWarnings = [], planAction = 0;
+  var planFields = { profile: 'r-profile', repeat: 'r-repeat', concurrency: 'r-conc', temperature: 'r-temp',
+    seed: 'r-seed', seeds: 'r-seeds', maxTokens: 'r-tokens', maxRetries: 'r-retries',
+    requestTimeoutMs: 'r-request-timeout', taskTimeoutMs: 'r-task-timeout' };
+  var formReturnFocus = null;
+  var logRunId = '', logEvents = [], logSeq = 0, logCount = 0, logRenderKey = '', logGap = false;
+  var pollInFlight = false;
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function api(path, method, body) {
+    var opts = { method: method || 'GET', headers: {} };
+    if (body !== undefined) {
+      opts.headers['content-type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(path, opts).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        return j;
+      });
+    });
+  }
+
+  /* ---------------- 渲染：模型列表 ---------------- */
+  function renderModels(models) {
+    var configured = models.filter(function (m) { return m.provider === 'mock' || m.provider === 'ollama' || m.keySource === 'inline' || m.keySource === 'env'; }).length;
+    $('overview-model-count').textContent = models.length;
+    $('overview-model-note').textContent = configured + ' 个配置齐全' + (configured < models.length ? '，' + (models.length - configured) + ' 个待配置' : '');
+    drawModelRows(models);
+    renderRunModels(models);
+  }
+
+  function drawModelRows(models) {
+    var list = $('model-list');
+    var query = $('model-search').value.trim().toLowerCase();
+    var provider = $('model-provider-filter').value;
+    var visible = models.filter(function (m) {
+      return (!provider || m.provider === provider) && (!query || [m.label, m.id, m.model, m.baseUrl].join(' ').toLowerCase().includes(query));
+    });
+    $('modelcount').textContent = visible.length + ' / ' + models.length + ' 个模型';
+    if (!visible.length) {
+      list.innerHTML = '<tr><td colspan="5"><div class="empty">' + (models.length ? '没有匹配的模型，请调整搜索或协议筛选。' : '还没有配置模型，点击右上角「添加模型」开始。') + '</div></td></tr>';
+      return;
+    }
+    list.innerHTML = visible.map(function (m) {
+      var usable = m.provider === 'mock' || m.provider === 'ollama' || m.keySource === 'inline' || m.keySource === 'env';
+      var keyText = m.provider === 'mock' || m.provider === 'ollama' ? '无需密钥' : m.keySource === 'none' ? '未配置密钥'
+        : m.keySource === 'env-missing' ? '环境变量未设置：' + esc(m.keyHint)
+        : (m.keySource === 'env' ? '环境变量 ' + esc(m.keyHint) : '密钥已保存 ' + esc(m.keyHint));
+      var protocol = { openai: 'OpenAI 兼容', anthropic: 'Anthropic', ollama: 'Ollama', mock: 'Mock' }[m.provider] || m.provider;
+      return '<tr><td><div class="model-identity"><span class="model-avatar" aria-hidden="true">' + esc((m.label || m.model).slice(0, 1).toUpperCase()) + '</span><div><strong>' + esc(m.label) + '</strong><small>' + esc(m.id) + '</small></div></div><div class="probe" data-probe="' + esc(m.id) + '"></div></td>' +
+        '<td><span class="status-badge neutral">' + esc(protocol) + '</span></td>' +
+        '<td><strong>' + esc(m.model) + '</strong><small class="endpoint">' + esc(m.baseUrl || (m.provider === 'mock' ? '离线自测' : '默认地址')) + '</small></td>' +
+        '<td><span class="status-badge' + (usable ? '' : ' warning') + '">' + (usable ? '配置齐全' : '待配置') + '</span><small>' + keyText + '</small></td>' +
+        '<td><div class="row-actions"><button class="btn btn-sm btn-text" data-act="edit" data-id="' + esc(m.id) + '">编辑</button><button class="btn btn-sm btn-text" data-act="test" data-id="' + esc(m.id) + '">试连</button><button class="btn btn-sm btn-text btn-danger" data-act="del" data-id="' + esc(m.id) + '">删除</button></div></td></tr>';
+    }).join('');
+  }
+  $('model-search').addEventListener('input', function () { if (state) drawModelRows(state.models); });
+  $('model-provider-filter').addEventListener('change', function () { if (state) drawModelRows(state.models); });
+
+  /* ---------------- 渲染：运行区 ---------------- */
+  var selected = Object.create(null);
+
+  function renderRunModels(models) {
+    var box = $('run-models');
+    if (!models.length) {
+      box.innerHTML = '<span class="note">暂无模型，<a href="/#models">前往模型管理添加</a>。</span>';
+      updateEstimate();
+      return;
+    }
+    box.innerHTML = models.map(function (m) {
+      if (!(m.id in selected)) selected[m.id] = !appliedPlan;
+      return '<label class="check"><input type="checkbox" data-model="' + esc(m.id) + '"' +
+        (selected[m.id] ? ' checked' : '') + '>' + esc(m.label) + '</label>';
+    }).join('');
+    updateEstimate();
+  }
+
+  function renderDims(dims) {
+    $('run-dims').innerHTML = dims.map(function (d) {
+      return '<label class="check"><input type="checkbox" data-dim="' + esc(d.id) + '" checked>' + esc(d.label) + '</label>';
+    }).join('');
+    updateEstimate();
+  }
+
+  function picked(selector, attr) {
+    return Array.prototype.slice.call(document.querySelectorAll(selector))
+      .filter(function (el) { return el.checked; })
+      .map(function (el) { return el.getAttribute(attr); });
+  }
+
+  function missingModels() {
+    return Object.keys(selected).filter(function (id) { return selected[id] && !state.models.some(function (m) { return m.id === id; }); });
+  }
+
+  function planNotice() {
+    var missing = missingModels();
+    var notes = planWarnings.concat(missing.length ? ['以下模型已被删除，请移除后重新选择：' + missing.join('、')] : []);
+    $('plan-notice').hidden = !notes.length;
+    $('plan-notice-text').textContent = notes.join(' ');
+    $('plan-drop-missing').hidden = !missing.length;
+    $('task-scope').hidden = !planTaskIds;
+    $('task-scope-text').textContent = planTaskIds ? '沿用指定题目：' + planTaskIds.join('、') : '';
+  }
+
+  function readPlan() {
+    var plan = { modelIds: Object.keys(selected).filter(function (id) { return selected[id]; }), dimensions: picked('input[data-dim]', 'data-dim') };
+    Object.keys(planFields).forEach(function (key) {
+      var value = $(planFields[key]).value.trim();
+      if (key === 'profile') plan[key] = value;
+      else if (key === 'seeds') { if (value) plan.seeds = value.split(',').map(function (s) { return Number(s.trim()); }); }
+      else if (value) plan[key] = Number(value) * (key.endsWith('TimeoutMs') ? 1000 : 1);
+    });
+    if (planTaskIds) plan.taskIds = planTaskIds.slice();
+    return plan;
+  }
+
+  function planError() {
+    if (!state) return '正在读取配置';
+    if (missingModels().length) return '请先处理已删除的模型';
+    if (!picked('input[data-model]', 'data-model').length || !picked('input[data-dim]', 'data-dim').length) return '请选择模型和能力维度';
+    var required = ['r-repeat', 'r-conc', 'r-seed'];
+    var invalid = Object.values(planFields).find(function (id) { return !$(id).checkValidity() || (required.includes(id) && !$(id).value.trim()); });
+    if (invalid) return '请检查「' + document.querySelector('label[for="' + invalid + '"]').textContent + '」的数值范围';
+    var seedText = $('r-seeds').value.trim();
+    if (seedText) {
+      var parts = seedText.split(','), seeds = parts.map(function (s) { return Number(s.trim()); });
+      if (parts.some(function (s) { return !s.trim(); }) || seeds.length > 10 || !seeds.every(Number.isSafeInteger) || new Set(seeds).size !== seeds.length) return '请输入最多 10 个不重复整数种子';
+    }
+    if (!Number.isSafeInteger(Number($('r-seed').value))) return '种子必须是安全范围内的整数';
+    return '';
+  }
+
+  function draftKey() { return 'model-test-plan-v1:' + state.configPath; }
+  function saveDraft() {
+    if (!draftReady || !state) return;
+    var fields = {};
+    Object.values(planFields).forEach(function (id) { fields[id] = $(id).value; });
+    try {
+      localStorage.setItem(draftKey(), JSON.stringify({ version: 1, fields: fields,
+        modelIds: Object.keys(selected).filter(function (id) { return selected[id]; }),
+        dimensions: picked('input[data-dim]', 'data-dim'), taskIds: planTaskIds }));
+      $('draft-status').textContent = '草稿已自动保存到当前浏览器。';
+    } catch { $('draft-status').textContent = '当前浏览器无法保存草稿，请将参数保存为模板。'; }
+  }
+
+  function applyPlan(plan, fields) {
+    appliedPlan = true;
+    selected = Object.create(null);
+    (plan.modelIds || []).forEach(function (id) { selected[id] = true; });
+    planTaskIds = plan.taskIds?.length ? plan.taskIds.slice() : undefined;
+    Object.keys(planFields).forEach(function (key) {
+      var id = planFields[key], value = plan[key];
+      $(id).value = fields && typeof fields[id] === 'string' ? fields[id]
+        : key === 'seeds' ? (value || []).join(',')
+        : value === undefined ? '' : key.endsWith('TimeoutMs') ? value / 1000 : value;
+      if (key === 'profile' && !$(id).value) $(id).value = 'full';
+      if (['maxTokens', 'temperature', 'maxRetries', 'requestTimeoutMs', 'taskTimeoutMs'].includes(key)) $(id).placeholder = '使用当前配置默认值';
+    });
+    renderRunModels(state.models);
+    document.querySelectorAll('input[data-dim]').forEach(function (el) { el.checked = !plan.dimensions || plan.dimensions.includes(el.dataset.dim); });
+    $('r-profile').dispatchEvent(new Event('change'));
+    updateEstimate();
+    saveDraft();
+  }
+
+  function initializeDraft() {
+    if (draftReady) return;
+    draftReady = true;
+    try {
+      var draft = JSON.parse(localStorage.getItem(draftKey()) || 'null');
+      if (!draft) return;
+      if (draft.version !== 1 || !draft.fields || !Array.isArray(draft.modelIds) || !Array.isArray(draft.dimensions) ||
+          [draft.modelIds, draft.dimensions, draft.taskIds || []].some(function (list) { return !Array.isArray(list) || list.some(function (v) { return typeof v !== 'string'; }); })) throw Error('草稿格式不兼容');
+      applyPlan(draft, draft.fields);
+      $('draft-status').textContent = '已恢复上次编辑的测试草稿。';
+    } catch { $('draft-status').textContent = '上次草稿无法恢复，当前使用默认参数。'; }
+  }
+
+  function renderPresets(preferred) {
+    var current = preferred === undefined ? $('preset-select').value : preferred;
+    $('preset-select').innerHTML = '<option value="">选择模板…</option>' + presets.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>'; }).join('');
+    $('preset-select').value = presets.some(function (p) { return p.id === current; }) ? current : '';
+    presetButtons();
+  }
+  function presetButtons() {
+    var chosen = !!$('preset-select').value;
+    ['preset-load', 'preset-delete', 'preset-update'].forEach(function (id) { $(id).disabled = presetBusy || !chosen; });
+    $('preset-save').disabled = presetBusy || !state;
+    $('preset-select').disabled = presetBusy;
+  }
+  function loadPresets() {
+    if (presetBusy) return Promise.resolve();
+    var request = ++presetsRequest;
+    return api('/api/presets').then(function (data) {
+      if (request !== presetsRequest) return;
+      presets = data.presets; renderPresets();
+    }).catch(function (error) { if (request === presetsRequest) $('preset-message').textContent = '模板读取失败：' + error.message; });
+  }
+  $('preset-select').addEventListener('change', function () {
+    var preset = presets.find(function (p) { return p.id === $('preset-select').value; });
+    $('preset-name').value = preset ? preset.name : '';
+    presetButtons();
+  });
+  $('preset-load').addEventListener('click', function () {
+    var preset = presets.find(function (p) { return p.id === $('preset-select').value; });
+    if (!preset || !state) return;
+    planAction++; planWarnings = []; applyPlan(preset.plan);
+    $('preset-message').textContent = '已加载「' + preset.name + '」，确认参数后可开始测试。';
+  });
+  function savePreset(update) {
+    if (presetBusy) return;
+    var error = planError(), name = $('preset-name').value.trim(), id = $('preset-select').value;
+    if (error || !name || update && !id) { $('preset-message').textContent = error || '请填写模板名称并选择要更新的模板。'; return; }
+    presetBusy = true; presetsRequest++; presetButtons();
+    api(update ? '/api/presets/' + encodeURIComponent(id) : '/api/presets', update ? 'PUT' : 'POST', { name: name, plan: readPlan() }).then(function (data) {
+      presets = data.presets; renderPresets(data.preset.id);
+      $('preset-message').textContent = '已' + (update ? '更新' : '保存') + '模板「' + data.preset.name + '」。';
+    }).catch(function (e) { $('preset-message').textContent = e.message; }).finally(function () { presetBusy = false; presetButtons(); });
+  }
+  $('preset-save').addEventListener('click', function () { savePreset(false); });
+  $('preset-update').addEventListener('click', function () { savePreset(true); });
+  $('preset-delete').addEventListener('click', function () {
+    var preset = presets.find(function (p) { return p.id === $('preset-select').value; });
+    if (!preset || presetBusy || !confirm('删除模板「' + preset.name + '」？')) return;
+    presetBusy = true; presetsRequest++; presetButtons();
+    api('/api/presets/' + encodeURIComponent(preset.id), 'DELETE').then(function (data) {
+      presets = data.presets; renderPresets(''); $('preset-name').value = '';
+      $('preset-message').textContent = '模板已删除。';
+    }).catch(function (e) { $('preset-message').textContent = e.message; }).finally(function () { presetBusy = false; presetButtons(); });
+  });
+  $('draft-reset').addEventListener('click', function () {
+    if (!state) return;
+    planAction++; planWarnings = [];
+    applyPlan({ modelIds: state.models.map(function (m) { return m.id; }), profile: 'full', repeat: 3, concurrency: 3,
+      temperature: 0, seed: 20260101, maxTokens: 8192, maxRetries: 1, requestTimeoutMs: 60000, taskTimeoutMs: 180000 });
+    $('preset-select').value = ''; $('preset-name').value = ''; presetButtons();
+    $('draft-status').textContent = '已重置为默认测试参数，并保存新草稿。';
+  });
+  $('plan-drop-missing').addEventListener('click', function () { missingModels().forEach(function (id) { delete selected[id]; }); updateEstimate(); saveDraft(); });
+  $('task-scope-clear').addEventListener('click', function () { planTaskIds = undefined; updateEstimate(); saveDraft(); });
+
+  function updateEstimate() {
+    if (!state) return;
+    planNotice();
+    var models = picked('input[data-model]', 'data-model');
+    var dims = picked('input[data-dim]', 'data-dim');
+    var perModel = 0;
+    var profile = state.tasks.profiles[$('r-profile').value];
+    var byDim = profile.byDimension;
+    var labels = { reasoning: '推理与数学', instruction: '指令遵循', coding: '编码能力', context: '长上下文', tools: '工具调用' };
+    var seedText=$('r-seeds').value.trim();
+    var seeds=seedText?seedText.split(',').map(function(s){return Number(s.trim());}):[];
+    var valid=!seedText||(seeds.length<=10&&seeds.every(Number.isSafeInteger)&&new Set(seeds).size===seeds.length);
+    dims.forEach(function (d) { perModel += (byDim[labels[d]] || 0)+Math.max(0,seeds.length-1)*(profile.seededByDimension[labels[d]]||0); });
+    if (planTaskIds) perModel = dims.reduce(function (total, dim) {
+      var tasks = (profile.catalog || []).filter(function (t) { return t.dimension === dim && planTaskIds.includes(t.id); });
+      if ($('r-profile').value === 'quick') tasks = tasks.slice(0, 2);
+      return total + tasks.reduce(function (n, t) { return n + 1 + (t.seeded ? Math.max(0, seeds.length - 1) : 0); }, 0);
+    }, 0);
+    var repeat = Number($('r-repeat').value);
+    var validRepeat = Number.isSafeInteger(repeat) && repeat >= 1 && repeat <= 100;
+    var calls = valid && validRepeat ? models.length * perModel * repeat : 0;
+    $('plan-profile').textContent = $('r-profile').selectedOptions[0].textContent.split(' · ')[0];
+    $('plan-models').textContent = models.length + ' 个';
+    $('plan-tasks').textContent = valid ? perModel + ' 题' : '—';
+    $('plan-repeat').textContent = validRepeat ? repeat + ' 次' : '—';
+    $('plan-samples').textContent = valid && validRepeat ? calls.toLocaleString('zh-CN') : '—';
+    var error = planError();
+    if (error || !valid || !validRepeat) {
+      $('estimate').textContent = error || '请检查采样次数和种子';
+      $('run-btn').disabled = true;
+      return;
+    }
+    $('estimate').textContent = calls ? ('计划 ' + calls + ' 次题目采样（' + models.length + ' 模型 × ' + perModel + ' 题 × ' + (Number($('r-repeat').value) || 1) + ' 次；工具题和重试可能增加请求）') : '未选择模型或维度';
+    $('run-btn').disabled = calls === 0 || isRunning || isStarting;
+  }
+
+  /* ---------------- 运行状态 ---------------- */
+  function renderLogs(run) {
+    if (run) {
+      if (logRunId !== run.runId) {
+        logRunId = run.runId || ''; logEvents = []; logSeq = 0; logGap = false; logRenderKey = '';
+        $('log-model').innerHTML = '<option value="">全部模型</option>';
+      }
+      (run.events || []).forEach(function (event) {
+        if (event.seq <= logSeq) return;
+        if (event.seq > logSeq + 1) logGap = true;
+        logEvents.push(event); logSeq = event.seq;
+        if (!Array.from($('log-model').options).some(function (option) { return option.value === event.modelId; })) {
+          var option = document.createElement('option'); option.value = event.modelId; option.textContent = event.modelId;
+          $('log-model').appendChild(option);
+        }
+      });
+      logCount = run.eventCount || 0;
+      if (logEvents.length > 500) logEvents = logEvents.slice(-500);
+      $('log-download').hidden = !run.logUrl || !logCount;
+      if (run.logUrl) $('log-download').href = run.logUrl;
+    }
+    var model = $('log-model').value, kind = $('log-kind').value;
+    var key = [logRunId, logSeq, model, kind, logCount].join('|');
+    if (key === logRenderKey) return;
+    logRenderKey = key;
+    var list = $('log-events'), top = list.scrollTop;
+    var follow = list.scrollHeight - top - list.clientHeight < 50;
+    var expanded = new Set(Array.from(list.querySelectorAll('details[open]')).map(function (el) { return el.getAttribute('data-seq'); }));
+    var visible = logEvents.filter(function (e) {
+      return (!model || e.modelId === model) && (!kind || (kind === 'tool' ? e.kind.indexOf('tool_') === 0 : kind === 'error' ? e.error || e.kind === 'error' || e.passed === false : e.kind === 'reasoning'));
+    });
+    $('log-count').textContent = '已记录 ' + logCount + ' 条 · 当前显示 ' + visible.length + ' 条' +
+      (logGap || logCount > logEvents.length ? ' · 较早记录请下载日志查看' : '');
+    list.innerHTML = visible.map(function (e) {
+      var time = new Date(e.at).toLocaleTimeString('zh-CN', {hour12:false});
+      var meta = '#' + e.seq + ' · ' + time + ' · ' + e.modelId + ' / ' + e.taskId + ' · 采样 ' + e.attempt + '/' + e.attempts + (e.round ? ' · 第 ' + e.round + ' 轮' : '');
+      var detail = '<div class="log-detail"><div>' + esc(e.taskTitle) + '</div>';
+      if (e.callId) detail += '<div class="hint">调用 ID：' + esc(e.callId) + '</div>';
+      if (e.arguments !== undefined) detail += '<b>调用参数</b><pre>' + esc(e.arguments) + '</pre>';
+      if (e.content) detail += '<b>' + (e.kind === 'reasoning' ? '接口返回的推理说明' : e.kind === 'tool_end' ? '工具返回结果' : e.kind === 'model_end' ? '模型输出' : '详情') + '</b><pre>' + esc(e.content) + '</pre>';
+      if (e.error) detail += '<b>错误信息</b><pre>' + esc(e.error) + '</pre>';
+      if (e.finishReason) detail += '<div class="hint">结束原因：' + esc(e.finishReason) + '</div>';
+      if (e.usage) detail += '<div class="hint">令牌用量：输入 ' + esc(e.usage.promptTokens == null ? '未知' : e.usage.promptTokens) + ' / 输出 ' + esc(e.usage.completionTokens == null ? '未知' : e.usage.completionTokens) + '</div>';
+      if (e.truncated) detail += '<p class="hint">这条内容过长，保存和显示时已截断。</p>';
+      return '<details class="log-event' + (e.error || e.passed === false ? ' is-error' : e.kind.indexOf('tool_') === 0 ? ' is-tool' : '') + '" data-seq="' + e.seq + '"' + (expanded.has(String(e.seq)) ? ' open' : '') + '><summary><span class="log-meta">' + esc(meta) + '</span><span class="log-title">' + esc(e.message) + '</span>' + (e.durationMs === undefined ? '' : ' · ' + (e.durationMs / 1000).toFixed(2) + 's') + '</summary>' + detail + '</div></details>';
+    }).join('') || '<p class="hint">' + (kind || model ? '当前筛选没有记录。' : '正在准备评测，等待第一条执行记录…') + '</p>';
+    list.scrollTop = follow ? list.scrollHeight : top;
+  }
+
+  $('log-model').addEventListener('change', function () { renderLogs(); });
+  $('log-kind').addEventListener('change', function () { renderLogs(); });
+
+  function renderRun(run) {
+    var running = run.status === 'running';
+    isRunning = running;
+    $('stop-btn').hidden = !running;
+    window.Admin.setRunState(run);
+    $('overview-run-state').textContent = running ? '测试中' : run.status === 'error' ? '运行失败' : run.status === 'done' ? (run.stopped ? '已停止' : '已完成') : '空闲';
+    $('overview-run-state').dataset.state = run.stopped ? 'stopped' : run.status;
+    $('overview-run-link').href = run.status === 'idle' ? '/#experiment' : '/#activity';
+    $('overview-run-link').textContent = run.status === 'idle' ? '配置并开始一次测试' : '查看进度与执行日志';
+    $('activity-empty').hidden = run.status !== 'idle';
+    $('activity-panel').hidden = run.status === 'idle';
+    $('active-run-title').textContent = running ? '测试正在运行' : run.status === 'error' ? '测试运行失败' : run.stopped ? '测试已停止' : '测试已完成';
+    $('active-run-id').textContent = run.runId || '正在准备测试';
+
+    if (run.status === 'idle') {
+      $('progress').hidden = true;
+      updateEstimate();
+      return;
+    }
+
+    $('progress').hidden = false;
+    renderLogs(run);
+    var pct = run.total ? Math.round((run.done / run.total) * 100) : 0;
+    $('bar').style.width = pct + '%';
+    $('prog-text').textContent = run.done + ' / ' + run.total + '（' + pct + '%）';
+    $('prog-time').textContent = ((run.elapsedMs || 0) / 1000).toFixed(1) + 's';
+
+    $('feed').innerHTML = (run.recent || []).slice().reverse().map(function (r) {
+      var cls = r.error ? 'err' : (r.passed ? 'pass' : 'fail');
+      var mark = cls === 'err' ? '!' : (r.passed ? '✓' : '○');
+      return '<li><span class="st ' + cls + '">' + mark + '</span>' +
+        '<span class="tid">' + esc(r.taskId) + '</span>' +
+        '<span class="tid" style="width:110px">' + esc(r.modelId) + '</span>' +
+        '<span class="det">' + esc(String(r.detail).slice(0, 90)) + '</span></li>';
+    }).join('');
+
+    if (run.error) {
+      $('run-error').hidden = false;
+      $('run-error').textContent = run.error;
+    }
+
+    if (run.status === 'done' && run.summary) {
+      $('summary').hidden = false;
+      var labelById = {};
+      (state.models || []).forEach(function (m) { labelById[m.id] = m.label; });
+      $('sum-body').innerHTML = run.summary.map(function (s) {
+        return '<tr><td>' + esc(labelById[s.modelId] || s.modelId) + '</td>' +
+          '<td class="num"><span class="score">' + (s.score * 100).toFixed(1) + '</span>%</td>' +
+          '<td class="num">' + s.passed + ' / ' + s.total + '</td>' +
+          '<td><a class="btn btn-sm" style="text-decoration:none" target="_blank" rel="noopener" href="/runs/' + esc(run.runId) + '/report.html">全量报告</a></td></tr>';
+      }).join('');
+      $('files').innerHTML = (run.files || []).map(function (f) {
+        if (/全量报告/.test(f.label)) return '';
+        return '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + esc(f.label) + '</a>';
+      }).join('');
+      if (run.stopped) {
+        $('run-error').hidden = false;
+        $('run-error').textContent = run.error || '已停止：报告只包含已完成的题目。';
+      }
+    } else {
+      $('summary').hidden = true;
+    }
+    updateEstimate();
+  }
+
+  function poll() {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    api('/api/run?after=' + logSeq + '&runId=' + encodeURIComponent(logRunId)).then(function (run) {
+      renderRun(run);
+      if (run.status !== 'running' && pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        refreshState().then(function () { renderRun(run); });
+      }
+    }).catch(function () { /* 忽略轮询抖动 */ }).finally(function () { pollInFlight = false; });
+  }
+
+  function startPolling() {
+    if (pollTimer) return;
+    pollTimer = setInterval(poll, 700);
+    poll();
+  }
+
+  /* ---------------- 数据加载 ---------------- */
+  function refreshState() {
+    return api('/api/state').then(function (s) {
+      state = s;
+      $('cfgpath2').textContent = s.configPath;
+      $('taskcount').textContent = s.tasks.total + ' 道题 · ' + s.dimensions.length + ' 个维度';
+      $('suite-total').textContent = s.tasks.total;
+      $('suite-seeded').textContent = s.tasks.seeded;
+      $('suite-applied').textContent = s.tasks.applied;
+      var dimensionMax = Math.max(1, ...s.dimensions.map(function (d) { return s.tasks.byDimension[d.label] || 0; }));
+      $('dimension-overview').innerHTML = s.dimensions.map(function (d) {
+        var count = s.tasks.byDimension[d.label] || 0;
+        return '<div class="dimension-row"><div class="dimension-label"><span>' + esc(d.label) + '</span><span>' + count + ' 题</span></div><div class="dimension-track"><i style="width:' + (count / dimensionMax * 100) + '%"></i></div></div>';
+      }).join('');
+      renderModels(s.models);
+      if (!$('run-dims').children.length) renderDims(s.dimensions);
+      initializeDraft();
+      loadHistory();
+      loadOverview();
+      loadPresets();
+      if (s.active && s.active.status === 'running') startPolling();
+    });
+  }
+
+  function loadHistory() {
+    clearTimeout(historySearchTimer);
+    var request = ++historyRequest;
+    var params = new URLSearchParams({ page: historyPage, pageSize: $('history-page-size').value,
+      q: $('history-search').value.trim(), source: $('history-source').value, model: $('history-model').value,
+      from: $('history-from').value, to: $('history-to').value });
+    $('history-list').setAttribute('aria-busy', 'true');
+    $('history-prev').disabled = $('history-next').disabled = true;
+    return api('/api/runs?' + params).then(function (data) {
+      if (request !== historyRequest) return;
+      historyRuns = data.runs;
+      historyPage = data.page; historyPages = data.pages;
+      var model = $('history-model').value;
+      $('history-model').innerHTML = '<option value="">全部模型</option>' + data.models.map(function (m) { return '<option value="' + esc(m.id) + '">' + esc(m.label) + '</option>'; }).join('');
+      if (model && !data.models.some(function (m) { return m.id === model; })) $('history-model').add(new Option(model + '（无剩余记录）', model));
+      $('history-model').value = model;
+      $('history-count').textContent = data.total ? '共 ' + data.total + ' 条 · 显示 ' + ((data.page - 1) * data.pageSize + 1) + '–' + ((data.page - 1) * data.pageSize + data.runs.length) + ' 条' : '没有匹配的记录';
+      $('history-page').textContent = data.page + ' / ' + data.pages;
+      $('history-list').innerHTML = historyTable(historyRuns, false, data.allTotal);
+      $('history-message').hidden = true;
+    }).catch(function (e) {
+      if (request !== historyRequest) return;
+      $('history-message').hidden = false;
+      $('history-message').textContent = '读取失败：' + e.message + '。请调整筛选或刷新重试。';
+      $('history-list').innerHTML = '<div class="empty">暂时无法显示当前查询结果。</div>';
+      $('history-count').textContent = '查询失败';
+    }).finally(function () {
+      if (request !== historyRequest) return;
+      $('history-list').setAttribute('aria-busy', 'false');
+      $('history-prev').disabled = historyPage <= 1;
+      $('history-next').disabled = historyPage >= historyPages;
+    });
+  }
+
+  function loadOverview() {
+    var request = ++overviewRequest;
+    return api('/api/runs?pageSize=5').then(function (data) {
+      if (request !== overviewRequest) return;
+      $('overview-run-count').textContent = data.total;
+      $('overview-history').innerHTML = historyTable(data.runs, true, data.total);
+    }).catch(function () { if (request === overviewRequest) $('overview-history').innerHTML = '<div class="empty">历史记录读取失败，请刷新重试。</div>'; });
+  }
+
+  function historyTable(runs, compact, total) {
+    if (!runs.length) return '<div class="empty">' + (total ? '没有匹配的测试记录，请调整搜索或数据筛选。' : '还没有测试记录。<br><a class="btn btn-primary" style="margin-top:16px" href="/#experiment">创建第一次测试</a>') + '</div>';
+    var profiles = { full: '完整评测', quick: '快速检查', challenge: '应用挑战', project: '项目修复', holdout: '独立留出' };
+    return '<table class="' + (compact ? 'dashboard-table' : 'history-table') + '"><thead><tr><th>运行时间 / 编号</th><th>测试方案</th><th>模型表现</th>' + (compact ? '' : '<th>数据类型</th>') + '<th>操作</th></tr></thead><tbody>' + runs.map(function (run) {
+      var title = new Date(run.startedAt).toLocaleString('zh-CN', { hour12: false });
+      var models = (run.models || []).map(function (m) { return '<span><b>' + esc(m.label) + '</b><em>' + (Number.isFinite(m.score) ? (m.score * 100).toFixed(1) + '%' : '—') + '</em></span>'; }).join('');
+      var mock = '<span class="status-badge ' + (run.mock ? 'warning' : 'info') + '">' + (run.mock ? '含模拟数据' : '实测数据') + '</span>';
+      var seedText = run.seeds ? run.seeds.join(', ') : run.seed;
+      return '<tr><td><strong>' + esc(title) + '</strong><small class="table-id">' + esc(run.runId) + '</small></td>' +
+        '<td><strong>' + esc(profiles[run.profile] || run.profile) + '</strong><small>' + esc(run.tasks) + ' 题 × ' + esc(run.repeat) + ' 次采样</small>' + (compact ? (run.mock ? '<small>' + mock + '</small>' : '') : '<small>种子 ' + esc(seedText) + '</small>') + '</td>' +
+        '<td><div class="table-models">' + models + '</div></td>' + (compact ? '' : '<td>' + mock + '</td>') +
+        '<td><div class="row-actions">' + (run.reportUrl ? '<a class="btn btn-sm btn-text" href="' + esc(run.reportUrl) + '" target="_blank" rel="noopener">查看报告</a>' : '<span class="note">报告未生成</span>') +
+        (!compact && run.logUrl ? '<a class="btn btn-sm btn-text" href="' + esc(run.logUrl) + '" download>下载日志</a>' : '') +
+        '<button class="btn btn-sm btn-text" type="button" data-clone-run="' + esc(run.runId) + '">复制为新测试</button></div></td></tr>';
+    }).join('') + '</tbody></table>';
+  }
+
+  $('history-search').addEventListener('input', function () { historyPage = 1; historyRequest++; clearTimeout(historySearchTimer); historySearchTimer = setTimeout(loadHistory, 250); });
+  ['history-source', 'history-model', 'history-from', 'history-to', 'history-page-size'].forEach(function (id) {
+    $(id).addEventListener('change', function () { historyPage = 1; loadHistory(); });
+  });
+  $('history-prev').addEventListener('click', function () { if (historyPage > 1) { historyPage--; loadHistory(); } });
+  $('history-next').addEventListener('click', function () { if (historyPage < historyPages) { historyPage++; loadHistory(); } });
+  $('history-reset').addEventListener('click', function () {
+    ['history-search', 'history-source', 'history-model', 'history-from', 'history-to'].forEach(function (id) { $(id).value = ''; });
+    historyPage = 1; loadHistory();
+  });
+  function cloneRun(event) {
+    var button = event.target.closest('[data-clone-run]');
+    if (!button || !state) return;
+    var request = ++planAction;
+    button.disabled = true;
+    api('/api/runs/' + encodeURIComponent(button.dataset.cloneRun) + '/plan').then(function (data) {
+      if (request !== planAction) return;
+      planWarnings = data.warnings || []; applyPlan(data.plan);
+      $('preset-select').value = ''; $('preset-name').value = ''; presetButtons();
+      $('preset-message').textContent = '已复制运行 ' + button.dataset.cloneRun + '，可修改参数或保存为模板。';
+      window.Admin.navigate('experiment');
+    }).catch(function (e) {
+      if (request !== planAction) return;
+      $('run-error').hidden = false; $('run-error').textContent = e.message;
+    }).finally(function () { button.disabled = false; });
+  }
+  $('history-list').addEventListener('click', cloneRun);
+  $('overview-history').addEventListener('click', cloneRun);
+  window.Admin.onView('history', function () { if (state) loadHistory(); });
+
+  /* ---------------- 表单 ---------------- */
+  var BASE = {};
+
+  function applyProviderDefaults() {
+    var p = $('f-provider').value;
+    if (!editingId) $('f-baseurl').value = BASE[p] || '';
+    clearModelPicker();
+    updateKeyHint();
+  }
+
+  function updateKeyHint() {
+    var p = $('f-provider').value;
+    $('apikey-hint').innerHTML = p === 'ollama' || p === 'mock'
+      ? '该协议不需要 Key'
+      : '留空表示不修改已保存的 Key；也可以填 <code>${ENV_VAR}</code> 引用环境变量';
+  }
+
+  function clearModelPicker() {
+    $('model-picker').hidden = true;
+    $('model-picker').innerHTML = '<option value="">选择已加载的模型…</option>';
+    $('discover-hint').textContent = '点「拉取列表」从供应商读取可用模型名';
+  }
+
+  function openForm(model) {
+    formReturnFocus = document.activeElement;
+    editingId = model ? model.id : null;
+    $('form-title').textContent = model ? ('编辑：' + model.label) : '添加模型';
+    $('f-provider').value = model ? model.provider : 'openai';
+    $('f-baseurl').value = model ? (model.baseUrl || '') : (BASE.openai || '');
+    $('f-apikey').value = '';
+    $('f-apikey').placeholder = model && model.keySource !== 'none' ? '（已保存，留空不修改）' : 'sk-...';
+    $('f-model').value = model ? model.model : '';
+    clearModelPicker();
+    updateKeyHint();
+    $('f-label').value = model ? model.label : '';
+    $('f-price-in').value=model&&model.pricing?model.pricing.inputPerMillion:'';
+    $('f-price-out').value=model&&model.pricing?model.pricing.outputPerMillion:'';
+    $('f-currency').value=model&&model.pricing?model.pricing.currency:'USD';
+    $('form-msg').textContent = '';
+    $('test-msg').textContent = '';
+    $('model-form').hidden = false;
+    if (!$('model-dialog').open) $('model-dialog').showModal();
+    $('f-baseurl').focus();
+  }
+
+  function closeForm() {
+    editingId = null;
+    $('f-apikey').value = '';
+    $('model-form').hidden = true;
+    $('form-msg').textContent = '';
+    $('test-msg').textContent = '';
+    $('model-dialog').close();
+    if (formReturnFocus && formReturnFocus.isConnected) formReturnFocus.focus();
+  }
+
+  function formPayload() {
+    var payload = {
+      provider: $('f-provider').value,
+      baseUrl: $('f-baseurl').value.trim(),
+      model: $('f-model').value.trim(),
+      pricing: $('f-price-in').value!==''&&$('f-price-out').value!==''?{currency:$('f-currency').value,inputPerMillion:Number($('f-price-in').value),outputPerMillion:Number($('f-price-out').value)}:null,
+      label: $('f-label').value.trim()
+    };
+    var key = $('f-apikey').value.trim();
+    if (key) payload.apiKey = key;
+    return payload;
+  }
+
+  /* ---------------- 事件 ---------------- */
+  $('add-btn').addEventListener('click', function () { openForm(null); });
+  $('cancel-btn').addEventListener('click', closeForm);
+  $('form-close').addEventListener('click', closeForm);
+  $('model-dialog').addEventListener('cancel', function (event) { event.preventDefault(); closeForm(); });
+  $('f-provider').addEventListener('change', applyProviderDefaults);
+  $('f-baseurl').addEventListener('input', clearModelPicker);
+  $('f-apikey').addEventListener('input', clearModelPicker);
+  $('f-model').addEventListener('input', function () { $('model-picker').value = this.value; });
+  $('model-picker').addEventListener('change', function () {
+    if (this.value) $('f-model').value = this.value;
+  });
+
+  $('model-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var payload = formPayload();
+    if (!payload.model) { $('form-msg').className = 'msg err'; $('form-msg').textContent = '请填写模型名'; return; }
+    var req = editingId
+      ? api('/api/models/' + encodeURIComponent(editingId), 'PUT', payload)
+      : api('/api/models', 'POST', payload);
+    req.then(function (r) {
+      closeForm();
+      state.models = r.models;
+      renderModels(r.models);
+    }).catch(function (e) {
+      $('form-msg').className = 'msg err';
+      $('form-msg').textContent = e.message;
+    });
+  });
+
+  $('test-btn').addEventListener('click', function () {
+    var payload = formPayload();
+    if (!payload.model) { $('test-msg').className = 'msg err'; $('test-msg').textContent = '请填写模型名'; return; }
+    if (editingId) payload.id = editingId;
+    $('test-msg').className = 'msg';
+    $('test-msg').textContent = '正在试连…';
+    api('/api/probe', 'POST', payload).then(function (r) {
+      $('test-msg').className = 'msg ' + (r.ok ? 'ok' : 'err');
+      $('test-msg').textContent = r.ok
+        ? ('✓ 可用 · ' + r.latencyMs + 'ms · 返回：' + r.sample)
+        : ('✗ ' + r.error);
+    }).catch(function (e) {
+      $('test-msg').className = 'msg err';
+      $('test-msg').textContent = e.message;
+    });
+  });
+
+  $('discover-btn').addEventListener('click', function () {
+    var payload = formPayload();
+    if (editingId) payload.id = editingId;
+    $('model-picker').hidden = true;
+    $('discover-hint').textContent = '正在读取…';
+    api('/api/discover', 'POST', payload).then(function (r) {
+      if (r.error) { $('discover-hint').textContent = '读取失败：' + r.error; return; }
+      if (!r.models.length) { $('discover-hint').textContent = '该供应商没有返回模型列表'; return; }
+      var picker = $('model-picker');
+      picker.innerHTML = '<option value="">选择已加载的模型…</option>' + r.models.map(function (m) {
+        return '<option value="' + esc(m) + '">' + esc(m) + '</option>';
+      }).join('');
+      picker.hidden = false;
+      picker.value = r.models.indexOf($('f-model').value) >= 0 ? $('f-model').value : '';
+      $('discover-hint').textContent = '读取到 ' + r.models.length + ' 个模型；打开上方列表可查看全部，也可手动输入';
+    }).catch(function (e) {
+      $('discover-hint').textContent = '读取失败：' + e.message;
+    });
+  });
+
+  $('model-list').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('button[data-act]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-id');
+    var act = btn.getAttribute('data-act');
+    var model = (state.models || []).filter(function (m) { return m.id === id; })[0];
+
+    if (act === 'edit') { openForm(model); return; }
+
+    if (act === 'del') {
+      if (!confirm('删除模型「' + model.label + '」？')) return;
+      api('/api/models/' + encodeURIComponent(id), 'DELETE').then(function (r) {
+        state.models = r.models;
+        renderModels(r.models);
+      });
+      return;
+    }
+
+    if (act === 'test') {
+      var slot = document.querySelector('[data-probe="' + id + '"]');
+      if (slot) { slot.className = 'probe'; slot.textContent = '正在试连…'; }
+      api('/api/probe', 'POST', { id: id, provider: model.provider, model: model.model, baseUrl: model.baseUrl })
+        .then(function (r) {
+          if (!slot) return;
+          slot.className = 'probe ' + (r.ok ? 'ok' : 'err');
+          slot.textContent = r.ok ? ('✓ 可用 · ' + r.latencyMs + 'ms · ' + r.sample) : ('✗ ' + r.error);
+        });
+    }
+  });
+
+  $('run-models').addEventListener('change', function (ev) {
+    if (ev.target.matches('input[data-model]')) {
+      selected[ev.target.getAttribute('data-model')] = ev.target.checked;
+      updateEstimate();
+    }
+  });
+  $('run-dims').addEventListener('change', updateEstimate);
+  $('r-profile').addEventListener('change', function () {
+    var hints = { project: '独立的小型多文件仓库修复任务，以不可修改的测试判分；目前覆盖编码能力，不代表完整大型仓库开发。', holdout: '独立于日常题的五维新场景。建议在调参结束后使用；这是公开本地留出题，不能保证从未出现在模型训练数据中。', full: '覆盖全部题型。适合建立能力基线，再更换种子复测。', quick: '每个维度 2 题。适合验证配置和协议，题量较少，不能据此做全面能力排名。', challenge: '聚焦困难题与应用场景，用于观察复杂约束、边界处理和多步执行。' };
+    $('profile-hint').textContent = hints[this.value];
+    updateEstimate();
+  });
+  $('experiment').addEventListener('input', function (event) {
+    if (Object.values(planFields).includes(event.target.id) || event.target.matches('input[data-dim],input[data-model]')) {
+      if (event.target.dataset.model) selected[event.target.dataset.model] = event.target.checked;
+      planAction++; updateEstimate(); saveDraft();
+    }
+  });
+  $('r-profile').addEventListener('change', function () { saveDraft(); });
+
+  $('run-btn').addEventListener('click', function () {
+    if (isRunning || isStarting) return;
+    var error = planError();
+    if (error) { $('run-error').hidden = false; $('run-error').textContent = error; return; }
+    isStarting = true;
+    var body = readPlan();
+    body.requestId = crypto.randomUUID();
+    saveDraft();
+    $('run-btn').disabled = true;
+    $('run-error').hidden = true;
+    $('summary').hidden = true;
+    $('feed').innerHTML = '';
+    api('/api/preflight', 'POST', body).then(function (check) { $('preflight-status').textContent = check.samples + ' 次计划采样。' + (check.warnings.join('；') || '运行前检查通过'); return api('/api/run', 'POST', body); }).then(function () {
+      isStarting = false;
+      isRunning = true;
+      window.Admin.navigate('activity');
+      startPolling();
+    }).catch(function (e) {
+      isStarting = false;
+      updateEstimate();
+      $('run-error').hidden = false;
+      $('run-error').textContent = e.message;
+    });
+  });
+
+  $('stop-btn').addEventListener('click', function () {
+    api('/api/run/stop', 'POST', {}).catch(function (e) {
+      $('run-error').hidden = false;
+      $('run-error').textContent = e.message;
+    });
+  });
+
+  $('refresh').addEventListener('click', function () {
+    $('run-error').hidden = true;
+    window.Admin.refreshView();
+    refreshState().then(function () { return api('/api/run'); }).then(renderRun).catch(function (e) {
+      $('run-error').hidden = false;
+      $('run-error').textContent = '无法刷新数据：' + e.message;
+    });
+  });
+
+  /* ---------------- 启动 ---------------- */
+  refreshState().then(function () {
+    BASE = state.baseUrls || {};
+    $('f-baseurl').value = BASE.openai || '';
+    return api('/api/run').then(function (run) {
+      renderRun(run);
+      if (run.status === 'running') startPolling();
+    });
+  }).catch(function (e) {
+    $('run-error').hidden = false;
+    $('run-error').textContent = '无法连接服务：' + e.message;
+  });
+})();

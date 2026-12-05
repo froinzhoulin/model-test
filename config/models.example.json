@@ -1,0 +1,44 @@
+{
+  "models": [
+    {
+      "id": "gpt-4o-mini",
+      "label": "GPT-4o mini",
+      "provider": "openai",
+      "model": "gpt-4o-mini",
+      "baseUrl": "https://api.openai.com/v1",
+      "apiKey": "${OPENAI_API_KEY}",
+      "params": { "temperature": 0 }
+    },
+    {
+      "id": "deepseek-chat",
+      "label": "DeepSeek V3",
+      "provider": "openai",
+      "model": "deepseek-chat",
+      "baseUrl": "https://api.deepseek.com/v1",
+      "apiKey": "${DEEPSEEK_API_KEY}",
+      "notes": "走 OpenAI 兼容协议，只需改 baseUrl"
+    },
+    {
+      "id": "claude-sonnet",
+      "label": "Claude Sonnet",
+      "provider": "anthropic",
+      "model": "claude-sonnet-4-20250514",
+      "baseUrl": "https://api.anthropic.com",
+      "apiKey": "${ANTHROPIC_API_KEY}"
+    },
+    {
+      "id": "qwen-local",
+      "label": "Qwen 2.5 7B（本地）",
+      "provider": "ollama",
+      "model": "qwen2.5:7b",
+      "baseUrl": "http://127.0.0.1:11434",
+      "notes": "需要先 ollama pull qwen2.5:7b"
+    }
+  ],
+  "run": {
+    "concurrency": 3,
+    "temperature": 0,
+    "outputDir": "reports",
+    "seed": 20260101
+  }
+}

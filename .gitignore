@@ -1,0 +1,11 @@
+node_modules/
+.runtimes/
+reports/
+outputs/
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+# 控制台写入的模型配置（可能含密钥）
+config/models.json

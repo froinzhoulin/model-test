@@ -1,0 +1,13 @@
+name: evaluation-checks
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run setup:python
+      - run: npm run verify:sandbox
+      - run: npm test
