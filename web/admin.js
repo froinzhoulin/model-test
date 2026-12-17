@@ -26,11 +26,13 @@
     arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
     chevron: '<path d="m9 5 7 7-7 7"/>',
     server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7.5h.01m0 9.5h.01m4-9.5h5m-5 9.5h5"/>',
-    lab: '<path d="m3 8 9-5 9 5-9 5z" fill="#d5ecff" stroke="none"/><path d="m3 8 9 5v5l-9-5z" fill="#409eff" stroke="none"/><path d="m12 13 9-5v5l-9 5z" fill="#156bd1" stroke="none"/><path d="m3 16 9 5 9-5" stroke="#247ed8" stroke-width="2"/>',
+    lab: '<path d="m12 3 9 5-9 5-9-5 9-5Z" stroke="#fff" stroke-width="2"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5" stroke="#fff" stroke-width="1.9" opacity=".88"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
     close: '<path d="m6 6 12 12M6 18 18 6"/>',
     folder: '<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>'
   };
-  function icon(name) { return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || paths.overview) + '</svg>'; }
+  function icon(name) { return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || paths.overview) + '</svg>'; }
   function navItem(id, href) {
     return '<a class="nav-item" data-nav="' + id + '" href="' + href + '" title="' + pages[id][0] + '">' + icon(id) + '<span class="nav-label">' + pages[id][0] + '</span>' + (id === 'activity' ? '<span class="nav-count" id="nav-running-count" hidden>1</span>' : '') + '</a>';
   }
@@ -42,13 +44,78 @@
   main.classList.add('app-content');
   main.id = 'main-content';
   main.tabIndex = -1;
-  document.body.insertAdjacentHTML('afterbegin', '<a class="skip-link" href="#main-content">跳到主内容</a>' +
+  var mainArea = document.createElement('div');
+  mainArea.className = 'main-area';
+  main.parentNode.insertBefore(mainArea, main);
+  mainArea.innerHTML = '<header class="app-topbar"><div class="topbar-left"><button class="icon-button" id="nav-menu" type="button" aria-label="展开导航" aria-controls="app-sidebar" aria-expanded="false">' + icon('menu') + '</button><span class="breadcrumb">工作空间 <span>/</span> <b id="breadcrumb-page">测试概览</b></span></div>' +
+    '<div class="topbar-right">' +
+      '<div class="theme-dock" role="group" aria-label="主题与配色">' +
+        '<div class="accent-dots" role="group" aria-label="微光主色">' +
+          '<button type="button" class="accent-dot" data-accent-pick="indigo" title="星云蓝紫" aria-label="星云蓝紫"></button>' +
+          '<button type="button" class="accent-dot" data-accent-pick="emerald" title="极光青翠" aria-label="极光青翠"></button>' +
+          '<button type="button" class="accent-dot" data-accent-pick="violet" title="紫晶幻彩" aria-label="紫晶幻彩"></button>' +
+        '</div>' +
+        '<button type="button" class="icon-button theme-toggle" id="theme-toggle" title="切换浅色/深色模式" aria-label="切换浅色或深色模式">' + icon('moon') + '</button>' +
+      '</div>' +
+      '<span class="environment-tag">' + icon('server') + '本地环境</span>' +
+      '<a class="service-status" href="/#activity"><i class="dot off" id="statusdot"></i><span id="statuslabel">就绪</span></a>' +
+    '</div></header>';
+  mainArea.appendChild(main);
+  document.body.insertAdjacentHTML('afterbegin',
+    '<div class="ambient-orb ambient-orb-1" aria-hidden="true"></div>' +
+    '<div class="ambient-orb ambient-orb-2" aria-hidden="true"></div>' +
+    '<a class="skip-link" href="#main-content">跳到主内容</a>' +
     '<aside class="sidebar" id="app-sidebar" aria-label="主导航"><a class="brand" href="/#overview" aria-label="模型测试系统，返回测试概览"><span class="brand-icon">' + icon('lab') + '</span><span class="brand-copy"><b>模型测试系统</b><small>Model Test Lab</small></span></a>' +
     '<nav><p class="nav-group">测试工作区</p>' + navItem('overview', '/#overview') + navItem('models', '/#models') + navItem('experiment', '/#experiment') + navItem('activity', '/#activity') + navItem('history', '/#history') +
     '<p class="nav-group">分析与决策</p>' + navItem('selection', '/selection') + navItem('compare', '/compare') + '</nav>' +
     '<div class="sidebar-bottom"><div class="local-status"><span class="local-icon">' + icon('folder') + '</span><span class="nav-label"><b>本地工作空间</b><small>报告保存在本机</small></span></div><button id="nav-collapse" class="nav-collapse" type="button" aria-label="折叠或展开侧边栏">' + icon('collapse') + '<span class="nav-label">收起导航</span></button></div></aside>' +
-    '<button class="nav-backdrop" id="nav-backdrop" type="button" aria-label="关闭导航" hidden></button>' +
-    '<header class="app-topbar"><div class="topbar-left"><button class="icon-button" id="nav-menu" type="button" aria-label="展开导航" aria-controls="app-sidebar" aria-expanded="false">' + icon('menu') + '</button><span class="breadcrumb">工作空间 <span>/</span> <b id="breadcrumb-page">测试概览</b></span></div><div class="topbar-right"><span class="environment-tag">' + icon('server') + '本地环境</span><a class="service-status" href="/#activity"><i class="dot off" id="statusdot"></i><span id="statuslabel">就绪</span></a></div></header>');
+    '<button class="nav-backdrop" id="nav-backdrop" type="button" aria-label="关闭导航" hidden></button>');
+
+  // Dual-axis theming: Appearance Mode (light/dark) x Ambient Accent (indigo/emerald/violet)
+  var rootEl = document.documentElement;
+  var themeToggle = document.getElementById('theme-toggle');
+  var accentButtons = Array.from(document.querySelectorAll('[data-accent-pick]'));
+  function resolvedTheme() {
+    if (rootEl.dataset.theme === 'dark' || rootEl.dataset.theme === 'light') return rootEl.dataset.theme;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  function syncThemeUI() {
+    var mode = resolvedTheme();
+    var accent = rootEl.dataset.accent || 'indigo';
+    if (themeToggle) {
+      themeToggle.innerHTML = icon(mode === 'dark' ? 'sun' : 'moon');
+      themeToggle.title = mode === 'dark' ? '切换到浅色毛玻璃' : '切换到深色微光';
+      themeToggle.setAttribute('aria-pressed', String(mode === 'dark'));
+    }
+    accentButtons.forEach(function (btn) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.accentPick === accent));
+    });
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', mode === 'dark' ? '#080a0f' : '#e8edf5');
+  }
+  function setTheme(mode) {
+    if (mode !== 'light' && mode !== 'dark') return;
+    rootEl.dataset.theme = mode;
+    try { localStorage.setItem('model-test-theme', mode); } catch {}
+    syncThemeUI();
+    window.dispatchEvent(new CustomEvent('app-theme-change', { detail: { theme: mode } }));
+  }
+  function setAccent(accent) {
+    if (accent !== 'indigo' && accent !== 'emerald' && accent !== 'violet') return;
+    rootEl.dataset.accent = accent;
+    try { localStorage.setItem('model-test-accent', accent); } catch {}
+    syncThemeUI();
+    window.dispatchEvent(new CustomEvent('app-accent-change', { detail: { accent: accent } }));
+  }
+  if (themeToggle) {
+    themeToggle.addEventListener('click', function () {
+      setTheme(resolvedTheme() === 'dark' ? 'light' : 'dark');
+    });
+  }
+  accentButtons.forEach(function (btn) {
+    btn.addEventListener('click', function () { setAccent(btn.dataset.accentPick); });
+  });
+  syncThemeUI();
 
   var menu = document.getElementById('nav-menu');
   var backdrop = document.getElementById('nav-backdrop');

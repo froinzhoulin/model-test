@@ -94,16 +94,19 @@ const PRELUDE = `
 })();
 `
 
-const {code,testSource,timeoutMs}=JSON.parse(fs.readFileSync(0,'utf8'));
+const {code,testSource,timeoutMs,memoryMiB=128}=JSON.parse(fs.readFileSync(0,'utf8'));
 const sandbox=Object.create(null);
 const context=vm.createContext(sandbox,{microtaskMode:'afterEvaluate'});
+const enforceMemory=()=>{ if (process.memoryUsage().rss > memoryMiB*1024*1024) throw new Error(`内存使用超过 ${memoryMiB} MiB 上限`); };
 let result;
 try {
  const control=vm.runInContext(PRELUDE,context,{timeout:timeoutMs});
  vm.runInContext(code,context,{filename:'solution.js',timeout:timeoutMs});
+ enforceMemory();
  control.start();
  let error;
  try {vm.runInContext(testSource,context,{filename:'tests.js',timeout:timeoutMs});} catch(e){error='测试运行中断: '+e.message;}
+ enforceMemory();
  const {raw,logs}=JSON.parse(control.finish());
  const failures=raw.filter(r=>!r.ok).map(r=>({name:r.name,message:r.message}));
  result={passed:raw.length-failures.length,total:raw.length,failures,logs,...(error?{error}:{})};

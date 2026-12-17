@@ -1,6 +1,6 @@
 # Python 编码题：无需 Docker
 
-当前执行器使用 Wasmtime 运行 CPython 的 WASI 构建。安装和运行均限于项目目录，不修改 PATH、注册表或系统组件，不需要 Docker、WSL 或宿主 Python。安装脚本目前支持 Windows x64。
+当前执行器使用 Wasmtime 运行 CPython 的 WASI 构建。安装和运行均限于项目目录，不修改 PATH、注册表或系统组件，不需要 Docker、WSL 或宿主 Python。安装脚本支持 Windows x64、Linux x64/arm64 与 macOS x64/arm64。
 
 ## 使用
 
@@ -21,12 +21,12 @@ node src/cli.ts run -c config/models.mock.json --tasks cod-009
 
 | 组件 | 版本 | 来源 |
 | --- | --- | --- |
-| Wasmtime | 50.0.1，Windows x64 | [Bytecode Alliance 官方发行](https://github.com/bytecodealliance/wasmtime/releases/tag/v50.0.1) |
+| Wasmtime | 50.0.1，Windows x64 / Linux x64·arm64 / macOS x64·arm64 | [Bytecode Alliance 官方发行](https://github.com/bytecodealliance/wasmtime/releases/tag/v50.0.1) |
 | CPython WASI | 3.15.2，WASI SDK 33 | [Brett Cannon 的非官方 WASI 构建](https://github.com/brettcannon/cpython-wasi-build/releases/tag/v3.15.2)，并非 python.org 提供的二进制 |
 
 安装脚本固定下载 URL 与归档 SHA-256。安装后生成 `manifest.json`，记录执行器、WASM 模块和标准库的 SHA-256；每次可用性检查重新校验这些文件，首次使用还会实际执行版本探针。评测结果的 `config.runtime.python` 保存相同元数据；判分源码快照包含 Python 启动程序。
 
-标准库打包成固定时间戳、不压缩的 ZIP，避免 Windows 路径分隔符和缺少 `zlib` 导致启动失败。相同标准库文件生成相同归档。
+标准库打包成固定时间戳、不压缩的 ZIP，避免 Windows 路径分隔符和缺少 `zlib` 导致启动失败。相同标准库文件生成相同归档。安装脚本内置纯 Node 的 ZIP 解压器，不依赖 PowerShell 或系统 `unzip`；Unix 上解压 Wasmtime `.tar.xz` 归档需要系统自带的 `tar`。
 
 ## 隔离方式
 
@@ -40,6 +40,6 @@ node src/cli.ts run -c config/models.mock.json --tasks cod-009
 
 适用于当前 `sort_versions` 等纯函数算法题。常用纯 Python 标准库可从内存延迟导入；WASI 不提供完整桌面 Python 能力。当前构建不包含 `zlib`，不支持宿主原生扩展包、网络、子进程或文件读写。需要 pandas、NumPy、数据库或系统依赖的题目，应先准备对应的独立执行环境，不能直接当作现有 WASI 题运行。[CPython WASI 平台说明](https://github.com/python/cpython/blob/main/Platforms/WASI/README.md)列出了平台背景。
 
-`npm run verify:sandbox` 实际执行正确与错误答案，并验证内存标准库导入、目录权限撤销、网络与进程限制、内存、输出和死循环限制。`npm test` 另外验证案例之间状态隔离、秘密环境变量不继承，以及真实题目和报告元数据。CI 使用 Windows runner，安装运行时后执行严格验收和完整回归；本地通过不代表远端 CI 已运行。
+`npm run verify:sandbox` 实际执行正确与错误答案，并验证内存标准库导入、目录权限撤销、网络与进程限制、内存、输出和死循环限制。`npm test` 另外验证案例之间状态隔离、秘密环境变量不继承，以及真实题目和报告元数据。CI 在 Windows、Ubuntu 与 macOS runner 上安装运行时后执行严格验收和完整回归；本地当前 Windows 机器通过不代表远端其他平台 CI 已运行。
 
 2026-11-02 本机验收（Windows x64 / Node 24.21.0）：严格隔离检查通过；完整回归 315 项通过，0 失败、0 跳过。离线参考实现的 `cod-009` 实际执行 4/4 个用例通过，报告为 `reports/20261102-191740/`；未调用外部模型 API。

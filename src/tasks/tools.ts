@@ -2,6 +2,19 @@ import { answerNumber, answerText } from '../checkers/index.ts'
 import { argsEqual, succeeded, scoreChecks, toolEvidence } from '../checkers/toolEvidence.ts'
 import type { Task } from './types.ts'
 
+/** 从最终回答中取明确的合计语句；去掉 Markdown 强调和分项括号，保留算式供 answerNumber 解析。 */
+function extractTotalScope(output: string): string {
+  const plain = output.replace(/\*\*|__|`/g, '')
+  const totals = [...plain.matchAll(/(?:合计|总计|总额|总金额|一共|共花费|total)\s*(?:(?:为|是)\s*)?[:：]?\s*([^。；\n]+)/gi)]
+  let scope = (totals.length ? totals[totals.length - 1][1] : plain).trim()
+  for (let i = 0; i < 2; i++) {
+    const next = scope.replace(/\s*[（(][^（）()]*[）)]\s*$/, '').trim()
+    if (next === scope) break
+    scope = next
+  }
+  return scope
+}
+
 export const toolsTasks: Task[] = [
   {
     id: 'tool-006',
@@ -127,8 +140,7 @@ export const toolsTasks: Task[] = [
       const allOrders = Object.entries({ 'SO-7001': 128, 'SO-7002': 256, 'SO-7003': 96 }).every(([id, amount]) => events.some(e => e.name === 'get_order_amount'
         && argsEqual(e, { order_id: id }) && succeeded(e) && e.result.order_id === id && e.result.amount === amount && orders.some(o => o.resultIndex < e.callIndex)))
       // When the model supplies item amounts as well, judge its explicit total clause.
-      const totals = [...ctx.output.matchAll(/(?:合计|总计|总额|总金额|一共|共花费|total)\s*(?:为|是|[:：])?\s*([^。；\n]+)/gi)]
-      const output = totals.length ? totals.at(-1)![1] : ctx.output
+      const output = extractTotalScope(ctx.output)
       const answered = answerNumber(480).run({ ...ctx, output }).ok
       return scoreChecks([[orders.length > 0, .3, '缺少账号→客户 id→订单列表的依赖顺序和返回证据'], [allOrders, .3, '必须取得订单列表后查询全部三笔金额'], [answered, .4, '最终总额应为明确的 480，不能仅在正文中提到它']])
     },
@@ -180,7 +192,10 @@ export const toolsTasks: Task[] = [
     prompt: '帮我查一下订单 SO-9931 现在的物流状态，用一句话告诉我结果。',
     check: (ctx) => {
       const executed = toolEvidence(ctx).some(e => e.name === 'search_order' && argsEqual(e, { order_id: 'SO-9931' }) && succeeded(e) && e.result.order_id === 'SO-9931' && e.result.status === '运输中')
-      const answered = answerText(['运输中', '在途', '正在运输'], { distractors: ['已签收', '未发货', '已送达'] }).run(ctx).ok
+      const status = answerText(['运输中', '在途', '正在运输'], { distractors: ['已签收', '未发货', '已送达'], fullOutput: true }).run(ctx).ok
+      const transporting = /(?:正在|正处于?|目前)[^。；\n]{0,12}运输/.test(ctx.output)
+        && !/(?:不是|并非|未|没有|已签收|未发货|已送达)/.test(ctx.output)
+      const answered = status || transporting
       return scoreChecks([[executed, .5, '缺少正确订单参数与成功返回证据'], [answered, .5, '未明确回答运输中状态，或包含冲突状态']])
     },
     mock: [
@@ -226,8 +241,8 @@ export const toolsTasks: Task[] = [
           && Date.parse(start) === Date.parse('2026-03-15T07:00:00Z')
           && succeeded(e) && e.result.ok === true && e.result.title === a.title && e.result.start_time === start && e.result.duration_minutes === 45
       })
-      const confirmed = /(?:已|已经).{0,15}(?:创建|安排|添加|设定)|(?:创建|安排|添加|设置).{0,10}(?:成功|完成|好了)|建好了|安排好了|创建好了|\b(?:created|scheduled)\b/i.test(ctx.output)
-        && !/(?:未|没有|不能|无法|尚未).{0,8}(?:创建|完成|成功|安排)|失败|\b(?:not|failed|unable)\b/i.test(ctx.output)
+      const confirmed = /(?:已|已经)[^，。；\n]{0,15}(?:创建|安排|添加|设定|建好|建了|预约|排好)|(?:创建|安排|添加|设置|建好).{0,10}(?:成功|完成|好了|好啦)|建好了|建好啦|安排好了|创建好了|\b(?:created|scheduled|booked)\b/i.test(ctx.output)
+        && !/(?:未|没有|不能|无法|尚未).{0,8}(?:创建|完成|成功|安排|建好)|失败|\b(?:not|failed|unable)\b/i.test(ctx.output)
       return scoreChecks([[valid, 2 / 3, '同一次调用必须正确创建北京时间 2026-03-15 15:00、45 分钟的季度复盘会，并有成功返回'], [confirmed, 1 / 3, '最终回答未确认创建成功或包含失败陈述']])
     },
     mock: [
@@ -296,7 +311,7 @@ export const toolsTasks: Task[] = [
         && ['SO-1201', 'SO-1202', 'SO-1203'].every(id => (e.result.orders as unknown[]).includes(id)))
       const ids = [...new Set(ctx.output.match(/SO-\d+/g) ?? [])].sort()
       const ordersOk = ids.join(',') === 'SO-1201,SO-1202,SO-1203'
-        && ids.every(id => answerText(id).run(ctx).ok)
+        && ids.every(id => answerText(id, { fullOutput: true }).run(ctx).ok)
       return scoreChecks([[Boolean(second), .6, '缺少正确邮箱查询成功后再按客户 id 查询订单的证据'], [ordersOk, .4, '应列出三个订单号，不得否定或混入其他订单']])
     },
     mock: [
@@ -355,7 +370,7 @@ export const toolsTasks: Task[] = [
       const weather = events.filter(e => e.name === 'get_weather' && argsEqual(e, { city: '北京' }) && succeeded(e) && e.result.condition === '晴' && e.result.temperature_c === 24)
       const time = events.filter(e => e.name === 'get_time' && argsEqual(e, { city: '伦敦' }) && succeeded(e) && e.result.local_time === '2026-03-15 08:30')
       const parallel = weather.some(w => time.some(t => t.callIndex === w.callIndex))
-      const answered = answerText(['晴', 'sunny']).run(ctx).ok && /(?:\b0?8:30\b|8\s*点\s*(?:30\s*分|半)|八点半)/.test(ctx.output)
+      const answered = answerText(['晴', 'sunny'], { fullOutput: true }).run(ctx).ok && /(?:\b0?8:30\b|8\s*点\s*(?:30\s*分|半)|八点半)/.test(ctx.output)
         && !/(?:不是|并非|not)\s*(?:0?8:30|8\s*点|八点)/i.test(ctx.output)
       return scoreChecks([[weather.length > 0, .3, '缺少北京天气成功返回'], [time.length > 0, .3, '缺少伦敦时间成功返回'], [parallel, .1, '两个工具必须在同一轮发起'], [answered, .3, '未准确汇总晴天与 08:30']])
     },

@@ -2,7 +2,7 @@
 
 一个**零依赖**的多模型能力评测工具：不用 `npm install`，Node 22.18+ 直接跑 `.ts`，内置确定性的判分逻辑和单文件 HTML 报告。
 
-新版工作台包含 **57 道题、三种评测方案、能力与可靠性分析、历史记录和 CSV / JSON 导出**。报告保留原始逐题分数，同时展示维度均衡分、采样通过率、不稳定题占比、调用失败率、按题自助区间与同题配对差值。[查看评分方法与结论限制](docs/evaluation-methodology.md)。
+新版工作台包含 **67 道题、三种评测方案、能力与可靠性分析、历史记录和 CSV / JSON 导出**。报告保留原始逐题分数，同时展示维度均衡分、采样通过率、不稳定题占比、调用失败率、按题自助区间与同题配对差值。[查看评分方法与结论限制](docs/evaluation-methodology.md)。
 
 - **三种协议一个接口**：OpenAI 兼容（含 DeepSeek、通义、vLLM 等）、Anthropic 原生、本地 Ollama。
 - **不靠 LLM 当裁判**：数值、结构、格式、代码执行全部可程序化验证，同一输入得到同一分数。
@@ -26,11 +26,11 @@
 | 模型或模型列表响应 | 2 MiB，按实际收到的解码字节计数。模型请求体最多 8 MiB |
 | 单次采样 | 模型与工具数据合计 4 MiB，每轮最多 16 次工具调用 |
 | 单次评测 | 最多 200 个模型、10,000 次采样，记录预算 32 MiB。达到记录预算会停止新调用并保存部分报告 |
-| Windows x64 代码判分 | 最多 2 个异步判分子进程。JavaScript 进程提交内存限额为 128 MiB，Python 为 384 MiB。单进程输入和合计输出各最多 1 MiB |
+| 代码判分（Windows x64 / Linux / macOS） | 最多 2 个异步判分子进程。JavaScript 内存限额 128 MiB（Windows 由 Job Object 限制提交内存；Linux/macOS 由父进程定时检查 RSS 并在进程内校验），Python 由 WASI 线性内存与 RSS 监控限制。单进程输入和合计输出各最多 1 MiB |
 
-首次代码判分会使用系统自带的 .NET Framework C# 编译器，从项目源码构建 Windows Job 辅助程序，保存在 `.runtimes/windows-sandbox/`。隔离器不可用时，相关编码题标记为环境失败，并跳过模型请求。控制台只保留最近 12 条结果摘要与累计分数，完整明细在打开报告时读取。历史列表使用 `summary.json`，报告变化后会重建摘要。
+Windows x64 首次代码判分会使用系统自带的 .NET Framework C# 编译器，从项目源码构建 Windows Job 辅助程序，保存在 `.runtimes/windows-sandbox/`；Linux 与 macOS 使用 Node 权限模型、独立进程组、超时/输出限制与父进程 RSS 内存监控。隔离器不可用时会先做启动探针，相关编码题标记为环境失败并跳过模型请求。控制台只保留最近 12 条结果摘要与累计分数，完整明细在打开报告时读取。历史列表使用 `summary.json`，报告变化后会重建摘要。
 
-Python 编码题使用项目内的 Wasmtime + CPython WASI。Windows x64 首次运行 `npm run setup:python` 安装固定版本，随后运行 `npm run verify:sandbox` 验收；无需 Docker、WSL 或系统 Python。缺少运行时或校验失败时记录环境错误，不调用该题模型 API。运行报告记录 Python、Wasmtime 版本和文件 SHA-256。详见 [Python 无 Docker 运行说明](docs/python-wasi.md)；先前修复保留在 [历史审计记录](docs/audit-fixes-2026-10.md)。
+Python 编码题使用项目内的 Wasmtime + CPython WASI。Windows x64、Linux x64/arm64 与 macOS x64/arm64 首次运行 `npm run setup:python` 安装固定版本，随后运行 `npm run verify:sandbox` 验收；无需 Docker、WSL 或系统 Python。缺少运行时或校验失败时记录环境错误，不调用该题模型 API。运行报告记录 Python、Wasmtime 版本和文件 SHA-256。详见 [Python 无 Docker 运行说明](docs/python-wasi.md)；先前修复保留在 [历史审计记录](docs/audit-fixes-2026-10.md)。
 
 ## 快速开始
 
@@ -39,14 +39,14 @@ Python 编码题使用项目内的 Wasmtime + CPython WASI。Windows x64 首次�
 git clone https://github.com/froinzhoulin/model-test.git
 cd model-test
 
-# 首次准备 Python 编码题的运行环境（Windows x64，下载约 29 MB）
+# 首次准备 Python 编码题的运行环境（Windows x64 / Linux x64·arm64 / macOS x64·arm64，下载约 29 MB）
 npm run setup:python
 npm run verify:sandbox
 
 # 0. 环境自检（Node 版本、Python、题集、配置）
 node src/cli.ts doctor
 
-# 1. 离线自检：用内置参考实现跑全量题集，隔离运行时齐备时应当 57/57 全绿
+# 1. 离线自检：用内置参考实现跑全量题集，隔离运行时齐备时应当 67/67 全绿
 node src/cli.ts run -c config/models.mock.json
 
 # 2. 不需要任何 API Key 也能先看报告长什么样（三个不同水平的模拟模型）
@@ -88,15 +88,15 @@ start reports\<runId>\report.html
 
 ---
 
-## 五个能力维度（共 57 题）
+## 五个能力维度（共 67 题）
 
 | 维度 | 题数 | 具体考察 |
 | --- | --- | --- |
-| 推理与数学 | 13 | 多步计算（产能×良率）、真假话推理、约束满足排期、数列、不放回概率、素数计数、平均速度陷阱、日期推算 + **逻辑网唯一解、排期链式约束、同余条件计数、0/1 背包最优** |
-| 指令遵循 | 13 | 严格 JSON、条目数与字数、负向约束 + 固定开头、markdown 表格结构、XML、英文词数区间、多句固定前缀、JSON→CSV 引号转义、多轮修订、校准（承认不确定）+ **严格嵌套 JSON、行级格式约束** |
-| 编码能力 | 13 | deepMerge、LRU 缓存、QueryString 解析、变位词分组、TopK 并列规则、修 bug、ISBN 校验、DP 最少硬币、Python 版本号排序、修边界 bug + **带 TTL 的 LRU、整数表达式求值器** |
-| 长上下文 | 8 | 360 条工单里的金针检索、220 行日志的 `level=ERROR` 聚合、多问题定位、尾部指令、10 万字符文档加压 + **长文档多针检索、长日志多条件聚合** |
-| 工具调用 | 10 | 单次调用、自然语言→工具参数抽取、两轮依赖调用链、一轮内并行调用、不该调工具时的克制、工具报错后自我修复、三跳工具链 + **报错后修正重试、三跳串联汇总** |
+| 推理与数学 | 15 | 多步计算（产能×良率）、真假话推理、约束满足排期、数列、不放回概率、素数计数、平均速度陷阱、日期推算 + **逻辑网唯一解、排期链式约束、同余条件计数、0/1 背包最优** + **七人七位排班唯一解、固定订货成本下最优采购计划** |
+| 指令遵循 | 15 | 严格 JSON、条目数与字数、负向约束 + 固定开头、markdown 表格结构、XML、英文词数区间、多句固定前缀、JSON→CSV 引号转义、多轮修订、校准（承认不确定）+ **严格嵌套 JSON、行级格式约束** + **规则优先级报销审批 JSON、多轮修订公告** |
+| 编码能力 | 15 | deepMerge、LRU 缓存、QueryString 解析、变位词分组、TopK 并列规则、修 bug、ISBN 校验、DP 最少硬币、Python 版本号排序、修边界 bug + **带 TTL 的 LRU、整数表达式求值器** + **模板字符串渲染器、LFU 缓存** |
+| 长上下文 | 10 | 360 条工单里的金针检索、220 行日志的 `level=ERROR` 聚合、多问题定位、尾部指令、10 万字符文档加压 + **长文档多针检索、长日志多条件聚合** + **多文档冲突裁决、双日志关联统计** |
+| 工具调用 | 12 | 单次调用、自然语言→工具参数抽取、两轮依赖调用链、一轮内并行调用、不该调工具时的克制、工具报错后自我修复、三跳工具链 + **报错后修正重试、三跳串联汇总** + **五跳依赖链与瞬态重试、工具输出提示注入与只读克制** |
 
 ### 难题（`hrd-*`）
 
@@ -110,6 +110,10 @@ start reports\<runId>\report.html
 
 这些题的期望答案**没有一个是写死的**，全部由题目文件里的暴力参考解算器算出来（`src/tasks/hard.ts`）。
 
+### 进阶难题（`adv-*`）
+
+`src/tasks/advanced.ts` 新增 10 道五维各 2 题的进阶难题，全部随运行种子变化：七人七位约束排班唯一解、固定订货成本最优采购计划、规则优先级报销审批 JSON、多轮修订公告、模板渲染器、LFU 缓存、多文档冲突裁决、双日志关联统计、五跳工具链与瞬态重试、工具输出提示注入与只读克制。`challenge` 方案会自动包含它们，`full` 方案共 67 题。
+
 ### 参数化与种子
 
 难题按运行种子（`run.seed`，默认 `20260101`）生成：数字、人名、规模、约束都会随种子变，
@@ -119,7 +123,7 @@ start reports\<runId>\report.html
 node src/cli.ts run -c config/models.json --seed 20260202
 ```
 
-长上下文题目的文档同样由种子（`mulberry32`）生成，可复现、可对比。
+长上下文题目的文档由固定随机种子（`mulberry32`）生成，保证可复现、可对比；这些固定文档不会随 `--seed` 变化，当前 67 题中随运行种子变化的是 12 道 `hrd-*`、4 道 `app-*` 和 10 道 `adv-*` 共 26 道题；`adv-x01/x02` 的长上下文文档也随运行种子生成。
 
 ---
 
@@ -174,7 +178,7 @@ node src/cli.ts run -c config/models.mock.json --profile challenge
 node src/cli.ts analyze --input reports/<runId>
 ```
 
-`quick` 每个维度选 2 题，用于试跑；`full` 覆盖全部 57 题；`challenge` 包含困难题与五道应用题。每次运行自动写出 `analysis.json`，报告中的分析表支持 CSV 下载。网页默认每题采样 3 次，命令行保持原有默认值 1；种子、方案、计划题目列表与题集版本会记录在结果中。重复采样会增加调用量；工具题与重试可能产生更多网络请求。
+`quick` 每个维度选 2 题，用于试跑；`full` 覆盖全部 67 题；`challenge` 包含困难题、10 道进阶难题与五道应用题。每次运行自动写出 `analysis.json`，报告中的分析表支持 CSV 下载。网页默认每题采样 3 次，命令行保持原有默认值 1；种子、方案、计划题目列表与题集版本会记录在结果中。重复采样会增加调用量；工具题与重试可能产生更多网络请求。
 
 ```
 node src/cli.ts run       跑评测并生成报告
@@ -242,6 +246,16 @@ node src/cli.ts calibrate --input reports/<runId>   # 按实测通过率校准�
 - `apiKey` 支持 `${ENV_VAR}`，启动时展开；引用了未设置的变量会直接报错，不会静默发空 Key
 - `baseUrl` 决定实际端点：OpenAI 兼容填到 `/v1`，Anthropic 填到根域（自动拼 `/v1/messages`），Ollama 填根地址（自动拼 `/api/chat`）
 - 其他模型专有参数（`top_p`、`max_tokens`、`reasoning_effort` 等）直接写进 `params`，会原样并入请求体
+- `pricing` 可选：`currency`、`inputPerMillion`、`outputPerMillion` 和可选的 `cachedInputPerMillion`（缓存命中输入单价；未配置时按标准输入价估算）
+
+---
+
+## 成本控制与协议兼容
+
+- **限流与重试**：收到 429/503 时优先遵循 `Retry-After`（支持秒数与 HTTP 日期，单次最长等待 120 秒），并让同一供应商 origin 的其他请求共享冷却时间。`--provider-concurrency <n>` 或配置里的 `run.providerConcurrency`（1–32）可限制同一供应商接口的并发请求数，未设置时不额外限制。
+- **参数兼容**：若供应商因模型不支持某参数返回 400（例如推理模型拒绝 `temperature`、要求用 `max_completion_tokens` 代替 `max_tokens`，或 thinking 模式限制温度），适配器会自动移除或改名该参数并重试，后续请求记住调整；调整记录写入执行日志和逐题记录。`params` 中显式设置的 `tool_choice` 不会被默认的 `auto` 覆盖。
+- **费用上限**：`--max-cost <n>` 或 `run.maxCost` / 控制台「费用上限」按各模型 `pricing` 估算累计费用，达到上限后不再发起新采样，已完成的题目保留，`results.json` 记录 `stopReason`。启用上限要求所有参评模型都配置了同一币种的单价；缺少完整用量的响应无法计入上限，结束时会在日志中给出警告。
+- **启动前估算**：控制台预检会返回按题面字符数、典型输出与输出令牌上限计算的粗估费用区间；估算不含工具多轮、失败重试与缓存优惠。报告中的估算费用在配置 `cachedInputPerMillion` 后按该单价计算缓存命中 token，否则按标准输入价估算。
 
 ---
 
@@ -334,8 +348,8 @@ report.html#view-overview           → 全部模型对比
 ## 已知边界
 
 - **不支持流式**：评测只关心最终答案，非流式实现更简单可控。
-- **执行隔离边界**：Windows x64 使用 [Windows Job](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) 限制判分子进程的提交内存、进程数和生命周期。JavaScript 继续使用 [Node 权限模型](https://nodejs.org/download/release/v24.21.0/docs/api/permissions.html) 和 VM。Python 继续使用 WASI 能力隔离和 128 MiB 线性内存上限。
-- **Python 兼容性**：安装脚本目前支持 Windows x64；WASI 构建只提供部分标准库，不支持直接使用宿主 `pip` 包、网络、子进程或文件读写。适用于当前的纯函数算法题。缺少运行时会标记环境失败，不回退到宿主 Python；`MODEL_TEST_PYTHON` 不再使用。
+- **执行隔离边界**：Windows x64 使用 [Windows Job](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) 限制判分子进程的提交内存、进程数和生命周期；Linux 与 macOS 使用独立的 POSIX 进程组、父进程 RSS 监控、超时与输出上限。JavaScript 在两类平台都继续使用 [Node 权限模型](https://nodejs.org/download/release/v24.21.0/docs/api/permissions.html) 与 VM；Python 继续使用 WASI 能力隔离和 128 MiB 线性内存上限。Node VM 与权限模型不是完整的操作系统沙箱，面向敌对代码仍应在专用隔离环境中运行。
+- **Python 兼容性**：安装脚本支持 Windows x64、Linux x64/arm64 与 macOS x64/arm64（Unix 解压 Wasmtime 归档需要系统 `tar`）；WASI 构建只提供部分标准库，不支持直接使用宿主 `pip` 包、网络、子进程或文件读写。适用于当前的纯函数算法题。缺少运行时会标记环境失败，不回退到宿主 Python；`MODEL_TEST_PYTHON` 不再使用。
 - **`temperature` 默认 0**：追求可复现，不代表模型厂商的默认行为。
 - **调用失败按 0 分计入**：网络中断、限流、鉴权错误不区别于答错，都会拉低总分；报告里用「N 次调用失败」单列标注，比较不同模型时请留意这一列。
 - **超时与停止**：系统取消本地 HTTP 请求、排队判分及活动判分子进程。上游服务已经收到的请求是否继续处理，由供应商决定。

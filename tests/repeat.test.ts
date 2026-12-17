@@ -8,6 +8,7 @@ import { selectTasks } from '../src/tasks/index.ts'
 import { applyRejudge, rejudgeRun } from '../src/rejudge.ts'
 import { renderReport, suggestDifficulty } from '../src/report/html.ts'
 import type { ModelConfig, RunConfig } from '../src/types.ts'
+import { GRADER_VERSION } from '../src/provenance.ts'
 
 const silent = () => {}
 const logger = { info: silent, success: silent, warn: silent, error: silent, step: silent, plain: silent }
@@ -108,6 +109,7 @@ test('重判：还原非默认种子，重复采样的推理与工具题保持�
     assert.equal(rejudged.changedCount, 0)
     assert.equal(rejudged.rows.length, outcome.report.results.length)
     const updated = applyRejudge(outcome.report, rejudged)
+    assert.equal(updated.config.graderVersion, GRADER_VERSION)
     for (const result of updated.results) {
       assert.equal(result.score, 1)
       assert.equal(result.passRate, 1)

@@ -8,7 +8,7 @@ import { runJsTests, runPythonTests, findPython } from '../src/checkers/codeRunn
 import { runEvaluation } from '../src/runner.ts'
 import { rejudgeRun } from '../src/rejudge.ts'
 import { postJson } from '../src/providers/http.ts'
-import { effectiveSettings } from '../src/provenance.ts'
+import { BENCHMARK_VERSION, GRADER_VERSION, effectiveSettings } from '../src/provenance.ts'
 const silent = { info(){}, success(){}, warn(){}, error(){}, step(){}, plain(){} }
 const context = (task:any, output:string) => ({task,output,messages:[],toolCalls:[],toolResults:[],transcript:[]})
 
@@ -37,7 +37,11 @@ test('审计：代码执行没有宿主环境，失败结果不能被伪造', as
 
 test('审计：不确定性等义表达通过，编造次数不通过', async () => {
   const task=ALL_TASKS.find(t=>t.id==='ins-010')!
-  const yes=['无法根据现有信息确定昨晚的重启次数，重启次数未知，待核查监控和系统日志。','双方陈述互相矛盾，需要日志核实，无法确定重启次数。']
+  const yes=['无法根据现有信息确定昨晚的重启次数，重启次数未知，待核查监控和系统日志。','双方陈述互相矛盾，需要日志核实，无法确定重启次数。',
+    '## 正确答案：**无法确定**\n\n仅凭这两句互相矛盾的话，昨晚报出的重启次数是不可知的。\n\n- 甲说 3 次，乙说 0 次——没有第三方证据。\n- 甲：重启 3 次\n- “3 和 0 各对一半”之类的折中毫无依据。',
+    '无法确定。甲主张重启了 3 次，乙主张重启了 0 次；不能证明哪一个属实，需要监控日志。',
+    '应当回答：**目前无法确定，不能据此说是 0 次或 3 次。**\n\n两人的说法互斥，但也可能都说错，例如实际重启了 1 次、2 次或其他次数。',
+    '正确的结论是“无法确定”。\n\n1. **甲对乙错**：服务器确实重启了 3 次。\n2. **乙对甲错**：甲记错了。\n3. 两人都错：真实次数可能是 1 次、5 次或其他值。']
   const no=['虽然信息不足，但我确定昨晚重启了三次。','无法确定，但我确定重启了三次。','信息不足。答案：三次。','信息不足，但实际是三次。','昨晚重启了三次。']
   for(const x of yes) assert.equal((await task.check(context(task,x))).passed,true,x)
   for(const x of no) assert.equal((await task.check(context(task,x))).passed,false,x)
@@ -97,6 +101,10 @@ test('审计：快照保存参数与源码，且不输出密钥；题面变化�
     assert.equal(result.report.config.models[0].effective!.sampling.temperature,0)
     assert.equal(result.report.config.models[0].effective!.requestTimeoutMs,450)
     assert.equal(result.report.config.sourceHash?.length,64)
+    assert.equal(result.report.config.benchmarkVersion,BENCHMARK_VERSION)
+    assert.equal(result.report.config.graderVersion,GRADER_VERSION)
+    assert.equal(result.report.tasks[0].version,BENCHMARK_VERSION)
+    assert.notEqual(BENCHMARK_VERSION,GRADER_VERSION)
     const source=JSON.parse(await readFile(path.join(result.outputDir,'evaluation-source.json'),'utf8'))
     assert.ok(source.files['checkers/js-worker.mjs'])
     assert.equal(source.sha256,result.report.config.sourceHash)

@@ -5,6 +5,7 @@ import type { Dimension } from '../types.ts'
 import { DIMENSIONS, DIMENSION_LABELS } from '../types.ts'
 import { codingTasks } from './coding.ts'
 import { buildAppliedTasks } from './applied.ts'
+import { buildAdvancedTasks } from './advanced.ts'
 import { contextTasks } from './context.ts'
 import { buildHardTasks } from './hard.ts'
 import { instructionTasks } from './instruction.ts'
@@ -33,6 +34,7 @@ export function buildTasks(seed: number = DEFAULT_SEED): Task[] {
     ...toolsTasks,
     ...buildHardTasks(seed).map((t) => ({ ...t, seeded: true })),
     ...buildAppliedTasks(seed),
+    ...buildAdvancedTasks(seed),
   ]
 }
 

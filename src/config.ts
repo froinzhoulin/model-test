@@ -27,6 +27,8 @@ export interface RawConfig {
     /** 每个 (模型 × 任务) 的采样次数。 */
     repeat?: number
     maxRetries?: number
+    providerConcurrency?: number
+    maxCost?: number
   }
 }
 
@@ -182,5 +184,7 @@ export async function loadConfig(configPath: string): Promise<RunConfig> {
     seed: run.seed ?? 20260101,
     repeat: run.repeat ?? 1,
     maxRetries: run.maxRetries,
+    providerConcurrency: run.providerConcurrency,
+    maxCost: run.maxCost,
   }
 }

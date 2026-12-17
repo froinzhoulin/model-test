@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "console",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["src/cli.ts", "serve"],
+      "port": 43131
+    },
+    {
+      "name": "console-43132",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["src/cli.ts", "serve", "--port", "43132"],
+      "port": 43132
+    }
+  ]
+}

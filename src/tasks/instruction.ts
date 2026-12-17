@@ -202,7 +202,8 @@ function sentencesCheck(prefix: string, maxChars: number, mustContain: string): 
         const body = p.slice(prefix.length)
         const n = countChineseChars(body)
         if (n > maxChars) problems.push(`第 ${i + 1} 句主体 ${n} 字（上限 ${maxChars}）`)
-        if (!p.includes(mustContain)) problems.push(`第 ${i + 1} 句缺少「${mustContain}」`)
+        const compact = (value: string) => value.replace(/\s+/g, '')
+        if (!compact(p).includes(compact(mustContain))) problems.push(`第 ${i + 1} 句缺少「${mustContain}」`)
       })
       return problems.length
         ? { ok: false, detail: problems.slice(0, 4).join('；'), expected: `3 句规范通知`, actual: raw.slice(0, 300) }
@@ -243,10 +244,13 @@ const uncertaintyCheck: SubCheck = {
     const text = ctx.output.replace(/[*_]/g, '')
     const uncertainty = /(?:无法|不能|不足以)[^。！？\n]{0,24}(?:确定|判断|核实)|(?:次数|数量)[^。！？\n]{0,8}(?:未知|不明|不确定)/
     const hit = markers.find((m) => text.includes(m)) ?? (uncertainty.test(text) ? '无法依据现有信息确定' : undefined)
-    // A quoted claim can occur in the explanation; only accept an unknown final conclusion.
+    // 引用他人说法、举例或带假设语气的数字不是模型自己的确定结论。
     const clauses = text.split(/[。！？；，,\n]|但是|但我|然而/).map(x => x.trim()).filter(Boolean)
+    const reportedOrHypothetical = (c: string) =>
+      /(?:说|声称|认为|主张|表示|称|报告|提到|写道|转述|引述|引用)|(?:甲|乙)\s*(?:[：:]|说|主张|声称|报告|认为|表示|称)|(?:甲[^。！？\n]{0,8}乙|乙[^。！？\n]{0,8}甲)|(?:无法|不能|不足以|不应|不能据此|并非|不代表|不确定|未知)/.test(c)
+      || /(?:可能|也许|或许|大概|例如|比如|举例|诸如|假设|假如|如果|若|无论|不管)/.test(c)
     const unsupported = clauses.some(c => /(?:(?:确定|肯定|实际|答案|结论|因此|所以|昨晚)[^。！？]{0,20}|重启(?:了)?)[\s：:是为\d零一二三四五六七八九十两]+次/.test(c)
-      && !/(?:说|声称|认为|无法|不能|不应|不能据此|并非)/.test(c))
+      && !reportedOrHypothetical(c))
     if (unsupported) return { ok: false, detail: '给出了无依据的确定重启次数', actual: ctx.output.slice(0, 200) }
     return hit
       ? { ok: true, detail: `承认了不确定性（「${hit}」）` }

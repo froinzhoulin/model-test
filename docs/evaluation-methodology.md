@@ -35,4 +35,4 @@
 4. 查看维度与难度分布、有效响应分数、失败率、覆盖量和配对差值。抽查有争议的题目与逐次采样记录。
 5. 需要选真实编程主力或生产 Agent 时，再补充真实仓库、真实工具和用户业务任务。当前应用题仍是受控的小型场景。
 
-题集版本记录为 `2026.10-v2`，分析版本为 `1.0`。历史运行可通过 `node src/cli.ts report --input <results.json>` 重建界面，通过 `node src/cli.ts analyze --input <运行目录>` 生成分析数据。
+题集版本（`benchmarkVersion`）与判分器版本（`graderVersion`）分别记录：当前题集为 `2026.12-v1`，判分器为 `2026.12-v13`，分析版本为 `1.3`。只修改判分规则时提升判分器版本，不改变题集版本。历史运行可通过 `node src/cli.ts report --input <results.json>` 重建界面，通过 `node src/cli.ts analyze --input <运行目录>` 生成分析数据。

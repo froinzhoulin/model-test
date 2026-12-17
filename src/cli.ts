@@ -96,6 +96,8 @@ run 选项:
       --seeds <a,b,c>      多种子复测，固定题仅运行一次
       --seed <n>           题目生成种子（换种子即换一套参数化难题）
       --profile <name>     full 全量 / quick 快速 / challenge 应用挑战
+      --provider-concurrency <n> 同一供应商接口最大并发数（默认不额外限制）
+      --max-cost <n>       费用上限（按配置单价估算，达到后不再发起新的采样）
       --split              额外为每个模型单独导出一份 HTML
   -o, --out <dir>          报告根目录（默认 reports）
 
@@ -193,6 +195,24 @@ async function cmdRun(flags: Record<string, string | boolean | undefined>): Prom
     config.repeat = Math.floor(n)
   }
 
+  if (flags['provider-concurrency'] !== undefined) {
+    const n = Number(flags['provider-concurrency'])
+    if (!Number.isSafeInteger(n) || n < 1 || n > 32) {
+      logger.error('--provider-concurrency 必须是 1–32 的整数')
+      return 1
+    }
+    config.providerConcurrency = n
+  }
+
+  if (flags['max-cost'] !== undefined) {
+    const n = Number(flags['max-cost'])
+    if (!Number.isFinite(n) || n <= 0) {
+      logger.error('--max-cost 必须是大于 0 的数字')
+      return 1
+    }
+    config.maxCost = n
+  }
+
   if(flags.seeds) config.seeds=String(flags.seeds).split(',').map(Number)
   const tasks = selectTasks({
     seeds: config.seeds,
@@ -224,7 +244,13 @@ async function cmdRun(flags: Record<string, string | boolean | undefined>): Prom
     return 1
   }
 
-  const outcome = await runEvaluation({ config, tasks, logger })
+  let outcome
+  try {
+    outcome = await runEvaluation({ config, tasks, logger })
+  } catch (err) {
+    logger.error((err as Error).message)
+    return 1
+  }
 
   // ---- 生成 HTML 报告 ----
   const reportPath = path.join(outcome.outputDir, 'report.html')
@@ -760,6 +786,8 @@ async function main(): Promise<number> {
       seeds: { type: 'string' },
       seed: { type: 'string' },
       profile: { type: 'string' },
+      'provider-concurrency': { type: 'string' },
+      'max-cost': { type: 'string' },
       out: { type: 'string', short: 'o' },
       input: { type: 'string' },
       baseline: { type: 'string' },

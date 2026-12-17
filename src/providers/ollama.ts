@@ -58,6 +58,7 @@ export class OllamaClient implements ChatClient {
       onHttpAttempt: req.onHttpAttempt,
       timeoutMs: this.cfg.timeoutMs ?? 120_000,
       maxRetries: this.cfg.maxRetries ?? 1,
+      maxConcurrent: this.cfg.providerConcurrency,
     })) as {
       message?: {
         content?: string

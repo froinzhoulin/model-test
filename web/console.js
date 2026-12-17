@@ -10,7 +10,8 @@
   var planTaskIds, planWarnings = [], planAction = 0;
   var planFields = { profile: 'r-profile', repeat: 'r-repeat', concurrency: 'r-conc', temperature: 'r-temp',
     seed: 'r-seed', seeds: 'r-seeds', maxTokens: 'r-tokens', maxRetries: 'r-retries',
-    requestTimeoutMs: 'r-request-timeout', taskTimeoutMs: 'r-task-timeout' };
+    requestTimeoutMs: 'r-request-timeout', taskTimeoutMs: 'r-task-timeout',
+    providerConcurrency: 'r-provider-conc', maxCost: 'r-maxcost' };
   var formReturnFocus = null;
   var logRunId = '', logEvents = [], logSeq = 0, logCount = 0, logRenderKey = '', logGap = false;
   var pollInFlight = false;
@@ -579,6 +580,7 @@
     $('f-label').value = model ? model.label : '';
     $('f-price-in').value=model&&model.pricing?model.pricing.inputPerMillion:'';
     $('f-price-out').value=model&&model.pricing?model.pricing.outputPerMillion:'';
+    $('f-price-cached').value=model&&model.pricing&&model.pricing.cachedInputPerMillion!==undefined?model.pricing.cachedInputPerMillion:'';
     $('f-currency').value=model&&model.pricing?model.pricing.currency:'USD';
     $('form-msg').textContent = '';
     $('test-msg').textContent = '';
@@ -602,7 +604,7 @@
       provider: $('f-provider').value,
       baseUrl: $('f-baseurl').value.trim(),
       model: $('f-model').value.trim(),
-      pricing: $('f-price-in').value!==''&&$('f-price-out').value!==''?{currency:$('f-currency').value,inputPerMillion:Number($('f-price-in').value),outputPerMillion:Number($('f-price-out').value)}:null,
+      pricing: $('f-price-in').value!==''&&$('f-price-out').value!==''?{currency:$('f-currency').value,inputPerMillion:Number($('f-price-in').value),outputPerMillion:Number($('f-price-out').value),...($('f-price-cached').value!==''?{cachedInputPerMillion:Number($('f-price-cached').value)}:{})}:null,
       label: $('f-label').value.trim()
     };
     var key = $('f-apikey').value.trim();
@@ -739,7 +741,17 @@
     $('run-error').hidden = true;
     $('summary').hidden = true;
     $('feed').innerHTML = '';
-    api('/api/preflight', 'POST', body).then(function (check) { $('preflight-status').textContent = check.samples + ' 次计划采样。' + (check.warnings.join('；') || '运行前检查通过'); return api('/api/run', 'POST', body); }).then(function () {
+    api('/api/preflight', 'POST', body).then(function (check) {
+      var text = check.samples + ' 次计划采样。';
+      var est = check.costEstimate;
+      if (est) {
+        if (est.priced && est.currency) text += ' 粗估费用 ' + est.currency + ' ' + Number(est.totalEstimatedCost).toFixed(4) + '（按输出上限 ' + est.currency + ' ' + Number(est.totalUpperBoundCost).toFixed(4) + '）。';
+        else text += ' 部分或全部模型未配置单价，无法估算费用。';
+        if (est.budget) text += ' 费用上限 ' + est.budget.currency + ' ' + esc(String(est.budget.maxCost)) + '。';
+      }
+      $('preflight-status').textContent = text + ((check.warnings && check.warnings.length) ? check.warnings.join('；') : '运行前检查通过');
+      return api('/api/run', 'POST', body);
+    }).then(function () {
       isStarting = false;
       isRunning = true;
       window.Admin.navigate('activity');

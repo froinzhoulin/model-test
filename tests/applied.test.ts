@@ -56,5 +56,5 @@ test('评测方案：快速覆盖五维，挑战排除基础题，维度过滤�
   assert.ok(challenge.every((t) => t.difficulty === 3 || t.id.startsWith('app-')))
   assert.equal(challenge.filter((t) => t.id.startsWith('app-')).length, 5)
   assert.equal(selectTasks({ profile: 'quick', dimensions: ['coding'] }).length, 2)
-  assert.equal(ALL_TASKS.filter((t) => t.seeded).length, 16)
+  assert.equal(ALL_TASKS.filter((t) => t.seeded).length, 26)
 })

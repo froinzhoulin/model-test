@@ -1,5 +1,6 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { readFile, mkdir, access, rename, unlink, readdir, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -9,14 +10,62 @@ interface ChildOptions { input: string; timeoutMs: number; memoryMiB: number; si
 const env = () => process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}
 const MAX_IO = 1024 * 1024
 
+/** 当前平台使用的隔离后端名称；同时写入运行快照用于可追溯。 */
+export function sandboxBackend(platform = process.platform, arch = process.arch): string {
+  if (platform === 'win32') return arch === 'x64' ? 'windows-job-node-permission-vm' : 'unavailable'
+  if (platform === 'linux' || platform === 'darwin') return 'posix-rss-node-permission-vm'
+  return 'unavailable'
+}
+
+/** Linux 读取 /proc，macOS 使用 ps；仅用于 POSIX 上的父进程常驻内存监控。 */
+function residentBytes(pid: number): number | undefined {
+  if (process.platform === 'linux') {
+    try {
+      const status = readFileSync(`/proc/${pid}/status`, 'utf8')
+      const match = status.match(/^VmRSS:\s+(\d+)\s+kB$/m)
+      return match ? Number(match[1]) * 1024 : undefined
+    } catch { return undefined }
+  }
+  if (process.platform === 'darwin') {
+    try {
+      const result = spawnSync('/bin/ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf8', timeout: 1000, windowsHide: true })
+      const kb = Number(result.stdout.trim())
+      return Number.isFinite(kb) && kb > 0 ? kb * 1024 : undefined
+    } catch { return undefined }
+  }
+  return undefined
+}
+
 /** No shell, inherited credentials or unbounded output; cancellation waits for process exit. */
 function execute(file: string, args: string[], options: ChildOptions): Promise<ChildResult> {
   return new Promise(resolve => {
-    const child = spawn(file, args, { windowsHide: true, env: env(), stdio: ['pipe', 'pipe', 'pipe'] })
+    const posix = process.platform !== 'win32'
+    const child = spawn(file, args, { windowsHide: true, env: env(), stdio: ['pipe', 'pipe', 'pipe'], ...(posix ? { detached: true } : {}) })
     const out: Buffer[] = [], err: Buffer[] = []
     let bytes = 0, error: Error | undefined
-    const stop = (reason: Error) => { error ??= reason; child.kill('SIGKILL') }
+    const stop = (reason: Error) => {
+      error ??= reason
+      if (posix && child.pid) {
+        // POSIX 上以下 detached 创建进程组，连同可能派生的子进程一起终止。
+        try { process.kill(-child.pid, 'SIGKILL') }
+        catch { try { child.kill('SIGKILL') } catch { /* 进程可能已退出 */ } }
+      } else {
+        try { child.kill('SIGKILL') } catch { /* 进程可能已退出 */ }
+      }
+    }
     const timer = setTimeout(() => stop(new Error('沙箱执行超时')), Math.max(1, options.timeoutMs))
+    let monitor: ReturnType<typeof setInterval> | undefined
+    if (posix) {
+      // Windows 由 Job Object 限制提交内存；Linux/macOS 由父进程定期检查子进程 RSS。
+      monitor = setInterval(() => {
+        if (!child.pid) return
+        const rss = residentBytes(child.pid)
+        if (rss !== undefined && rss > options.memoryMiB * 1024 * 1024) {
+          stop(new Error(`沙箱内存超过 ${options.memoryMiB} MiB 上限`))
+        }
+      }, 50)
+      monitor.unref?.()
+    }
     const aborted = () => stop(new Error('沙箱执行已取消'))
     options.signal?.addEventListener('abort', aborted, { once: true })
     if (options.signal?.aborted) aborted()
@@ -29,7 +78,8 @@ function execute(file: string, args: string[], options: ChildOptions): Promise<C
     child.on('error', reason => { error ??= reason })
     child.stdin.on('error', () => {})
     child.on('close', status => {
-      clearTimeout(timer); options.signal?.removeEventListener('abort', aborted)
+      clearTimeout(timer); if (monitor) clearInterval(monitor)
+      options.signal?.removeEventListener('abort', aborted)
       resolve({ stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), status, error })
     })
     child.stdin.end(options.input)
@@ -79,15 +129,27 @@ async function acquire(signal?: AbortSignal) {
 function release() { const next = waiters.shift(); if (next) next(); else running-- }
 
 let readiness: Promise<{ available: boolean; error?: string }> | undefined
-/** Check isolation before sending paid coding requests; never silently run without a job. */
+/** Check isolation before sending paid coding requests; never silently run without a sandbox. */
 export function inspectSandbox(): Promise<{ available: boolean; error?: string }> {
   return readiness ??= (async () => {
-    if (process.platform !== 'win32' || process.arch !== 'x64') return { available: false, error: '进程内存隔离目前支持 Windows x64' }
+    const backend = sandboxBackend()
+    if (backend === 'unavailable') return { available: false, error: `进程隔离支持 Windows x64、Linux 与 macOS（当前 ${process.platform} ${process.arch}）` }
     try {
-      const host = await windowsHost()
-      const result = await execute(host, [String(128 * 1024 * 1024), process.execPath, '--permission', '--max-old-space-size=64', '-e', 'process.stdout.write("ready")'],
+      if (process.platform === 'win32') {
+        const host = await windowsHost()
+        const result = await execute(host, [String(128 * 1024 * 1024), process.execPath, '--permission', '--max-old-space-size=64', '-e', 'process.stdout.write("ready")'],
+          { input: '', timeoutMs: 5000, memoryMiB: 128 })
+        if (result.error || result.status !== 0 || result.stdout !== 'ready') throw Error(result.error?.message ?? result.stderr.slice(0, 500))
+        return { available: true }
+      }
+      // POSIX 探针：确认 Node 权限模型确实拒绝读取未授权文件，而不是静默降级。
+      const probeTarget = fileURLToPath(new URL('./js-worker.mjs', import.meta.url))
+      const probe = `const fs=process.getBuiltinModule('node:fs');let blocked=false;try{fs.readFileSync(${JSON.stringify(probeTarget)});}catch{blocked=true;}process.stdout.write(blocked?'ready':'unsafe')`
+      const result = await execute(process.execPath, ['--permission', '--max-old-space-size=64', '-e', probe],
         { input: '', timeoutMs: 5000, memoryMiB: 128 })
-      if (result.error || result.status !== 0 || result.stdout !== 'ready') throw Error(result.error?.message ?? result.stderr.slice(0, 500))
+      if (result.error || result.status !== 0 || result.stdout !== 'ready') {
+        throw Error(result.error?.message ?? (result.stdout === 'unsafe' ? 'Node 权限模型未阻止未授权文件读取' : result.stderr.slice(0, 500)))
+      }
       return { available: true }
     } catch (error) { readiness = undefined; return { available: false, error: (error as Error).message } }
   })()
@@ -98,10 +160,14 @@ export async function runSandbox(file: string, args: string[], options: ChildOpt
   let acquired = false
   try {
     await acquire(options.signal); acquired = true
-    const host = process.platform === 'win32' ? await windowsHost() : undefined
+    const backend = sandboxBackend()
+    if (backend === 'unavailable') throw Error('当前平台尚未配置进程隔离器，已拒绝执行模型代码')
     options.signal?.throwIfAborted()
-    if (!host) throw Error('当前平台尚未配置进程内存隔离器，已拒绝执行模型代码')
-    return await execute(host, [String(options.memoryMiB * 1024 * 1024), file, ...args], options)
+    if (process.platform === 'win32') {
+      const host = await windowsHost()
+      return await execute(host, [String(options.memoryMiB * 1024 * 1024), file, ...args], options)
+    }
+    return await execute(file, args, options)
   } catch (error) { return { stdout: '', stderr: '', status: null, error: error instanceof Error ? error : Error(String(error)) } }
   finally { if (acquired) release() }
 }

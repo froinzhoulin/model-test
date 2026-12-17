@@ -11,7 +11,7 @@ import { startConsole } from '../src/console/server.ts'
 import type { Task } from '../src/tasks/types.ts'
 import { readResponseText } from '../src/util/safeHttp.ts'
 import { runJsTests } from '../src/checkers/codeRunner.ts'
-import { runSandbox } from '../src/checkers/processRunner.ts'
+import { runSandbox, sandboxBackend } from '../src/checkers/processRunner.ts'
 import { createProgress } from '../src/console/progress.ts'
 import { createEvidenceBudget, validateWorkload } from '../src/resources.ts'
 import { createRunHistory, historyQuery } from '../src/console/history.ts'
@@ -165,6 +165,16 @@ test('cancelling a sandbox kills its child and frees the execution slot', async 
 
 const row = (id: number): TaskResult => ({ modelId: 'm', taskId: String(id), title: 'Task', dimension: 'reasoning', difficulty: 1,
   passed: true, score: 1, detail: 'ok', actual: 'large-secret-evidence'.repeat(1000), latencyMs: 10 })
+test('sandbox backend mapping covers Windows x64, Linux and macOS', () => {
+  assert.equal(sandboxBackend('win32', 'x64'), 'windows-job-node-permission-vm')
+  assert.equal(sandboxBackend('win32', 'arm64'), 'unavailable')
+  assert.equal(sandboxBackend('linux', 'x64'), 'posix-rss-node-permission-vm')
+  assert.equal(sandboxBackend('linux', 'arm64'), 'posix-rss-node-permission-vm')
+  assert.equal(sandboxBackend('darwin', 'x64'), 'posix-rss-node-permission-vm')
+  assert.equal(sandboxBackend('darwin', 'arm64'), 'posix-rss-node-permission-vm')
+  assert.equal(sandboxBackend('freebsd', 'x64'), 'unavailable')
+})
+
 test('web progress retains only bounded summaries, and evidence overflow stops the run explicitly', () => {
   const progress = createProgress()
   for (let i = 0; i < 100; i++) progress.record(row(i))

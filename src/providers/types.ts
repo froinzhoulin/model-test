@@ -50,6 +50,8 @@ export interface ChatResponse {
   content: string
   toolCalls: ToolCall[]
   usage?: TokenUsage
+  /** 因供应商拒绝参数而自动调整的记录。 */
+  adjustments?: string[]
   raw?: unknown
 }
 

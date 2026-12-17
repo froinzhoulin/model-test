@@ -165,7 +165,7 @@ export function answerNumber(
  */
 export function answerText(
   expected: string | string[],
-  opts: { distractors?: string[]; name?: string } = {},
+  opts: { distractors?: string[]; name?: string; fullOutput?: boolean } = {},
 ): SubCheck {
   const variants = Array.isArray(expected) ? expected : [expected]
   const distractors = opts.distractors ?? []
@@ -173,7 +173,9 @@ export function answerText(
   return {
     name: opts.name ?? `答案 ${variants.join(' / ')}`,
     run: (ctx) => {
-      const segment = extractAnswerSegment(ctx.output)
+      const segment = opts.fullOutput
+        ? { text: ctx.output, source: 'full' as const }
+        : extractAnswerSegment(ctx.output)
       const m = matchTextAnswer(segment, variants, distractors)
       return m.ok
         ? { ok: true, detail: `命中「${m.hit}」` }

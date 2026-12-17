@@ -43,6 +43,8 @@ export function normalizePlan(input: Record<string, unknown>, defaults: Omit<Run
     requestTimeoutMs: number('requestTimeoutMs'),
     taskTimeoutMs: number('taskTimeoutMs'),
     maxRetries: number('maxRetries'),
+    providerConcurrency: number('providerConcurrency'),
+    maxCost: number('maxCost'),
   }
   if (!['full', 'quick', 'challenge', 'holdout', 'project'].includes(plan.profile!)) throw Error('未知评测方案')
   if (!Number.isSafeInteger(plan.seed)) throw Error('种子必须是整数')
@@ -90,5 +92,7 @@ export function planFromSnapshot(config: RunConfigSnapshot): TestPlan {
     requestTimeoutMs: config.requestTimeoutMs,
     taskTimeoutMs: config.taskTimeoutMs,
     maxRetries: config.maxRetries,
+    providerConcurrency: config.providerConcurrency,
+    maxCost: config.maxCost,
   })
 }

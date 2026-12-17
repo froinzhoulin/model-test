@@ -1,6 +1,6 @@
 import { regressionGate } from '../regression.ts'
 import { cleanupRuns } from '../cleanup.ts'
-import { validatePricing } from '../cost.ts'
+import { estimateRunCost, resolveCostBudget, validatePricing } from '../cost.ts'
 import { compareRuns } from '../compare.ts'
 import { validateBudget, budgetFor } from '../budget.ts'
 import { findPython } from '../checkers/codeRunner.ts'
@@ -175,6 +175,7 @@ function resolveForRun(m: ModelConfig): ModelConfig {
   }
   return {
     ...m,
+    pricing: validatePricing(m.pricing),
     apiKey,
     baseUrl: m.baseUrl ? expandEnv(m.baseUrl) : DEFAULT_BASE[m.provider],
   }
@@ -597,7 +598,8 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
         const config: RunConfig = { ...settings, models, outputDir: rootDir(raw) }
         const tasks = selectTasks(plan)
         const total = models.length * tasks.length * (plan.repeat ?? 1)
-        try { validateBudget(config); validateWorkload(models.length, tasks.length, plan.repeat ?? 1) }
+        let costBudget
+        try { validateBudget(config); validateWorkload(models.length, tasks.length, plan.repeat ?? 1); costBudget = resolveCostBudget(config) }
         catch(e) { return send(res,400,{error:(e as Error).message}) }
         // 从此检查到 active 赋值之间没有 await，两条并发请求无法同时占用运行槽。
         if (active?.status === 'running') return send(res, 409, { error: '已有评测在运行，请等它结束或先停止' })
@@ -605,9 +607,12 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
           const pythonAvailable = !tasks.some(t => t.executionRuntime === 'python') || Boolean(await findPython())
           const js = tasks.some(t => t.dimension === 'coding' && t.executionRuntime !== 'python') ? await inspectSandbox() : { available: true }
           const blockedTasks = tasks.filter(t => t.executionRuntime === 'python' ? !pythonAvailable : t.dimension === 'coding' && !js.available).map(t => t.id)
+          const estimate = estimateRunCost(config, tasks)
           const warnings = [...(!pythonAvailable ? ['Python WASI 运行时不可用，请运行 npm run setup:python；相关题目不发送模型请求并标记环境失败'] : []),
-            ...(!js.available ? ['JavaScript 安全执行不可用：' + js.error + '；相关题目不发送模型请求'] : [])]
-          return send(res,200,{samples:total,blockedTasks,warnings,budgets:models.map(m=>({modelId:m.id,...budgetFor(m,config),maxTokens:config.maxTokens}))})
+            ...(!js.available ? ['JavaScript 安全执行不可用：' + js.error + '；相关题目不发送模型请求'] : []),
+            ...(costBudget && estimate.totalUpperBoundCost !== null && estimate.totalUpperBoundCost > costBudget.maxCost
+              ? [`按输出上限估算的费用上限为 ${costBudget.currency} ${estimate.totalUpperBoundCost.toFixed(2)}，可能超过费用上限 ${costBudget.currency} ${costBudget.maxCost}；达到上限后将停止发起新的采样`] : [])]
+          return send(res,200,{samples:total,blockedTasks,warnings,costEstimate:{...estimate,budget:costBudget},budgets:models.map(m=>({modelId:m.id,...budgetFor(m,config),maxTokens:config.maxTokens}))})
         }
         const run: ActiveRun = {
           runId: '',

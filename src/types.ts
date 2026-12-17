@@ -19,7 +19,13 @@ export const DIMENSION_LABELS: Record<Dimension, string> = {
 }
 
 /** 单个被测模型的配置。 */
-export interface Pricing { currency: string; inputPerMillion: number; outputPerMillion: number }
+export interface Pricing {
+  currency: string
+  inputPerMillion: number
+  outputPerMillion: number
+  /** 缓存命中输入 token 的每百万单价；未配置时按标准输入单价估算。 */
+  cachedInputPerMillion?: number
+}
 
 export interface ModelConfig {
   pricing?: Pricing
@@ -38,6 +44,8 @@ export interface ModelConfig {
   timeoutMs?: number
   /** 网络错误重试次数。 */
   maxRetries?: number
+  /** 同一供应商接口（按 origin 归并）的最大并发请求数。 */
+  providerConcurrency?: number
   /** 附加到请求体的默认参数（temperature / top_p / max_tokens 等）。 */
   params?: Record<string, unknown>
   /** 自定义 HTTP 头。 */
@@ -69,6 +77,10 @@ export interface RunConfig {
   repeat?: number
   /** 失败重试次数上限（模型调用级）。 */
   maxRetries?: number
+  /** 同一供应商接口（按 origin 归并）的最大并发请求数。 */
+  providerConcurrency?: number
+  /** 估算费用上限（按模型配置的单价计算；达到后不再发起新的采样）。 */
+  maxCost?: number
 }
 
 /** 报告中使用的原始配置快照（已展开密钥）。 */
@@ -79,6 +91,7 @@ export interface RunConfigSnapshot {
   profile?: 'full' | 'quick' | 'challenge' | 'holdout' | 'project'
   plannedTaskIds?: string[]
   benchmarkVersion?: string
+  graderVersion?: string
   sourceHash?: string
   dimensions?: Dimension[]
   taskIds?: string[]
@@ -91,6 +104,8 @@ export interface RunConfigSnapshot {
   seed: number
   /** 每个任务的采样次数。 */
   repeat?: number
+  providerConcurrency?: number
+  maxCost?: number
   models: Array<{
     id: string
     label: string
@@ -99,7 +114,7 @@ export interface RunConfigSnapshot {
     baseUrl?: string
     notes?: string
     pricing?: Pricing
-    effective?: { requestTimeoutMs: number; taskTimeoutMs: number; maxRetries: number; sampling: Record<string, unknown>; omittedParameters: number }
+    effective?: { requestTimeoutMs: number; taskTimeoutMs: number; maxRetries: number; providerConcurrency?: number; sampling: Record<string, unknown>; omittedParameters: number }
   }>
 }
 
@@ -108,6 +123,8 @@ export interface TokenUsage {
   promptTokens?: number
   completionTokens?: number
   totalTokens?: number
+  /** promptTokens 中命中缓存的输入 token 数（若供应商返回）。 */
+  cachedPromptTokens?: number
 }
 
 export interface TranscriptEntry {
@@ -120,6 +137,8 @@ export interface TranscriptEntry {
   toolCallId?: string
   toolName?: string
   error?: string
+  /** 协议参数被供应商拒绝后自动调整的记录（例如移除 temperature）。 */
+  adjustments?: string[]
   startedAt?: string
   endedAt?: string
   durationMs?: number
@@ -164,6 +183,7 @@ export interface TimingEvent {
   round?: number
   retry?: number
   status?: number
+  retryAfterMs?: number
   name?: string
   error?: string
 }

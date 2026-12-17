@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import type { Task } from './tasks/types.ts'
 import type { ModelConfig, RunConfig } from './types.ts'
 import { budgetFor } from './budget.ts'
-export const GRADER_VERSION = '2026.11-v12'
+export const BENCHMARK_VERSION = '2026.12-v1'
+export const GRADER_VERSION = '2026.12-v13'
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 export function taskInput(task: Task) {
   return { executionRuntime: task.executionRuntime, prompt: task.prompt, system: task.system, messages: task.messages, tools: task.tools,
@@ -31,6 +32,7 @@ export function effectiveSettings(model: ModelConfig, config: RunConfig) {
   if (config.maxTokens !== undefined) params[model.provider === 'ollama' ? 'num_predict' : 'max_completion_tokens' in params ? 'max_completion_tokens' : 'max_tokens'] = config.maxTokens
   if (model.provider === 'anthropic' && params.max_tokens === undefined) params.max_tokens = 2048
   return { ...budgetFor(model, config),
+    ...((config.providerConcurrency ?? model.providerConcurrency) !== undefined ? { providerConcurrency: config.providerConcurrency ?? model.providerConcurrency } : {}),
     sampling: params, omittedParameters: Object.keys(model.params ?? {}).filter(k => !(k in params)).length }
 }
 export function publicEndpoint(value?: string) {

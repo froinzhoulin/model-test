@@ -8,7 +8,7 @@ import { classifyFailure } from './failures.ts'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { ChatMessage, ToolCall } from './providers/types.ts'
-import { taskInputHash } from './provenance.ts'
+import { GRADER_VERSION, taskInputHash } from './provenance.ts'
 import { buildTasks, selectTasks, DEFAULT_SEED } from './tasks/index.ts'
 import type { CheckContext, Task } from './tasks/types.ts'
 import type { AttemptResult, RunReport, TaskResult, TranscriptEntry } from './types.ts'
@@ -227,5 +227,5 @@ export function applyRejudge(report: RunReport, outcome: RejudgeOutcome): RunRep
     }
   })
 
-  return { ...report, models, results }
+  return { ...report, config: { ...report.config, graderVersion: GRADER_VERSION }, models, results }
 }

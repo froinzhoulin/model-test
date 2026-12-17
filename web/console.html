@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#e8edf5">
   <title>模型测试系统 · 控制台</title>
+  <script>(function(){try{var t=localStorage.getItem('model-test-theme'),a=localStorage.getItem('model-test-accent'),r=document.documentElement;if(t==='light'||t==='dark')r.dataset.theme=t;if(a==='indigo'||a==='emerald'||a==='violet')r.dataset.accent=a;}catch(e){}})();</script>
   <link rel="stylesheet" href="/assets/admin.css">
 </head>
 <body data-page="console" data-active-view="overview">
@@ -16,20 +17,20 @@
       <button class="btn" id="refresh" type="button"><span data-icon="refresh"></span>刷新数据</button>
     </div>
     <svg class="bench-art" viewBox="0 0 344 160" fill="none" aria-hidden="true" focusable="false">
-      <g stroke="#b9e1ff" stroke-width="1.2" stroke-linejoin="round">
-        <path d="m14 112 25-12 23 11 31-15m154 4 29 14 32-16m-60-20 28 13 49-24m-240 7-23-11-24 11" opacity=".85"/>
+      <g stroke="var(--accent-2)" stroke-width="1.2" stroke-linejoin="round" opacity=".55">
+        <path d="m14 112 25-12 23 11 31-15m154 4 29 14 32-16m-60-20 28 13 49-24m-240 7-23-11-24 11" opacity=".75"/>
         <circle cx="12" cy="113" r="3"/><circle cx="310" cy="97" r="3"/><circle cx="327" cy="66" r="3"/>
-        <path d="M61 31v7m-3.5-3.5h7m238 90v7m-3.5-3.5h7" opacity=".65"/>
+        <path d="M61 31v7m-3.5-3.5h7m238 90v7m-3.5-3.5h7" opacity=".6"/>
       </g>
-      <path d="m86 104 82-39 84 39-82 40z" fill="#89c6ff"/><path d="m86 104 84 40v7l-84-40z" fill="#65a9f5"/><path d="m170 144 82-40v7l-82 40z" fill="#4a96eb"/>
-      <path d="m86 81 82-39 84 39-82 40z" fill="#bbddff"/><path d="m86 81 84 40v7l-84-40z" fill="#92c6ff"/><path d="m170 121 82-40v7l-82 40z" fill="#72b3fa"/>
-      <path d="m86 57 82-39 84 39-82 40z" fill="#f6fbff"/><path d="m86 57 84 40v8L86 65z" fill="#d4eaff"/><path d="m170 97 82-40v8l-82 40z" fill="#a8d5ff"/>
+      <path d="m86 104 82-39 84 39-82 40z" fill="var(--accent)" opacity=".28"/><path d="m86 104 84 40v7l-84-40z" fill="var(--accent)" opacity=".42"/><path d="m170 144 82-40v7l-82 40z" fill="var(--accent)" opacity=".55"/>
+      <path d="m86 81 82-39 84 39-82 40z" fill="var(--accent-2)" opacity=".26"/><path d="m86 81 84 40v7l-84-40z" fill="var(--accent-2)" opacity=".38"/><path d="m170 121 82-40v7l-82 40z" fill="var(--accent)" opacity=".46"/>
+      <path d="m86 57 82-39 84 39-82 40z" fill="var(--bg-panel-solid)" opacity=".92"/><path d="m86 57 84 40v8L86 65z" fill="var(--accent)" opacity=".22"/><path d="m170 97 82-40v8l-82 40z" fill="var(--accent-2)" opacity=".32"/>
       <g transform="matrix(1 .47 -1 .48 168 26)" stroke-linecap="round">
-        <rect x="6" y="7" width="12" height="12" rx="2" fill="#3285dd"/><path d="m9 13 2 2 4-5" stroke="white" stroke-width="1.8"/>
-        <path d="M26 13h31" stroke="#4f9ce9" stroke-width="4"/>
-        <rect x="6" y="27" width="12" height="12" rx="2" fill="#3285dd"/><path d="m9 33 2 2 4-5" stroke="white" stroke-width="1.8"/>
-        <path d="M26 33h22" stroke="#75b3ed" stroke-width="4"/>
-        <rect x="6" y="47" width="12" height="12" rx="2" stroke="#8dbde9" stroke-width="2"/><path d="M26 53h28" stroke="#bedcf5" stroke-width="4"/>
+        <rect x="6" y="7" width="12" height="12" rx="3" fill="var(--accent)"/><path d="m9 13 2 2 4-5" stroke="#fff" stroke-width="1.8"/>
+        <path d="M26 13h31" stroke="var(--accent)" stroke-width="4" opacity=".75"/>
+        <rect x="6" y="27" width="12" height="12" rx="3" fill="var(--accent-2)"/><path d="m9 33 2 2 4-5" stroke="#fff" stroke-width="1.8"/>
+        <path d="M26 33h22" stroke="var(--accent-2)" stroke-width="4" opacity=".68"/>
+        <rect x="6" y="47" width="12" height="12" rx="3" stroke="var(--fg-muted)" stroke-width="1.8" opacity=".65"/><path d="M26 53h28" stroke="var(--fg-muted)" stroke-width="4" opacity=".32"/>
       </g>
     </svg>
   </header>
@@ -103,7 +104,10 @@
             <div class="field"><label for="r-retries">失败重试次数</label><input class="input" id="r-retries" type="number" min="0" max="10" value="1"></div>
             <div class="field"><label for="r-request-timeout">请求超时（秒）</label><input class="input" id="r-request-timeout" type="number" min="0.001" max="3600" step="0.001" value="60"></div>
             <div class="field"><label for="r-task-timeout">整题超时（秒）</label><input class="input" id="r-task-timeout" type="number" min="0.001" max="3600" step="0.001" value="180"></div>
+            <div class="field"><label for="r-provider-conc">同供应商并发上限（可选）</label><input class="input" id="r-provider-conc" type="number" min="1" max="32" step="1" placeholder="留空不限制"></div>
+            <div class="field"><label for="r-maxcost">费用上限（可选）</label><input class="input" id="r-maxcost" type="number" min="0.000001" step="any" placeholder="留空不限制"></div>
           </div>
+          <p class="group-help">费用上限按各模型配置的单价估算；需所有参评模型都配置同一币种单价，达到上限后停止发起新的采样。</p>
         </div></details>
       </div>
       <aside class="panel plan-summary" aria-label="本次测试计划">
@@ -204,6 +208,8 @@
         <input class="input" id="f-price-in" type="number" min="0" step="any">
         <label for="f-price-out">每百万输出 token 单价（可选）</label>
         <input class="input" id="f-price-out" type="number" min="0" step="any">
+        <label for="f-price-cached">每百万缓存输入 token 单价（可选）</label>
+        <input class="input" id="f-price-cached" type="number" min="0" step="any" placeholder="留空按标准输入单价估算">
         <label for="f-currency">币种</label>
         <select class="select" id="f-currency"><option>USD</option><option>CNY</option></select>
       </details>

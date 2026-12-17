@@ -869,7 +869,7 @@ export function renderReport(report: RunReport, options: RenderOptions = {}): st
     // 只内联这个模型的结果，否则单模型文件会和全量报告一样大
     const json = toInlineJson({
       runId: report.runId,
-      scoringVersion: report.config.benchmarkVersion ?? report.toolVersion,
+      scoringVersion: report.config.graderVersion ?? report.config.benchmarkVersion ?? report.toolVersion,
       models: [model],
       tasks: report.tasks,
       results: report.results.filter((r) => r.modelId === model.modelId),
@@ -906,7 +906,7 @@ ${body}
   const models = allModels
   const json = toInlineJson({
     runId: report.runId,
-    scoringVersion: report.config.benchmarkVersion ?? report.toolVersion,
+    scoringVersion: report.config.graderVersion ?? report.config.benchmarkVersion ?? report.toolVersion,
     models: report.models,
     tasks: report.tasks,
     results: report.results,

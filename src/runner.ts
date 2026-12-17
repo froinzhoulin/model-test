@@ -1,6 +1,7 @@
 import { budgetFor, validateBudget } from './budget.ts'
 import { cleanupRuns } from './cleanup.ts'
 import { classifyFailure } from './failures.ts'
+import { CostBudgetError, createCostTracker, resolveCostBudget, type CostTracker } from './cost.ts'
 import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { createClient } from './providers/index.ts'
@@ -24,13 +25,13 @@ import type {
 } from './types.ts'
 import { DIMENSION_LABELS } from './types.ts'
 import { findPython } from './checkers/codeRunner.ts'
-import { effectiveSettings, publicEndpoint, sourceSnapshot, taskInput, taskInputHash, GRADER_VERSION } from './provenance.ts'
+import { BENCHMARK_VERSION, effectiveSettings, publicEndpoint, sourceSnapshot, taskInput, taskInputHash, GRADER_VERSION } from './provenance.ts'
 import { analyzeReport } from './analysis.ts'
 import { subAbilityFor, TAXONOMY_VERSION } from './taskTaxonomy.ts'
 import { color, type Logger } from './util/logger.ts'
 import { createEvidenceBudget, ResourceLimitError, MAX_CONVERSATION_BYTES, validateWorkload } from './resources.ts'
 import { writeRunSummary } from './runSummary.ts'
-import { inspectSandbox } from './checkers/processRunner.ts'
+import { inspectSandbox, sandboxBackend } from './checkers/processRunner.ts'
 
 export interface RunOptions {
   config: RunConfig
@@ -179,12 +180,13 @@ async function executePair(
   signal: AbortSignal | undefined,
   emit: (event: RunStep) => void | Promise<void>,
   redact: (text: string) => string,
+  cost: CostTracker | null,
 ): Promise<TaskResult> {
   const { model, task } = pair
   const started = Date.now()
   const trace: TimingEvent[] = []
   const transcript: TranscriptEntry[] = []
-  const usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, complete: true }
+  const usage: { promptTokens: number; completionTokens: number; totalTokens: number; complete: boolean; cachedPromptTokens?: number } = { promptTokens: 0, completionTokens: 0, totalTokens: 0, complete: true }
   let conversationBytes = 0
   const account = (text: string) => {
     conversationBytes += Buffer.byteLength(text)
@@ -238,6 +240,11 @@ async function executePair(
 
     const callModel = async (req: ChatRequest, round: number): Promise<ChatResponse> => {
       currentRound = round
+      if (cost?.exceeded) {
+        const error = new CostBudgetError(cost.stopMessage())
+        await emit({ kind: 'error', round, message: '费用预算达到上限', error: error.message })
+        throw error
+      }
       await emit({ kind: 'model_start', round, message: '请求模型，等待接口返回',
         content: `消息数：${req.messages.length}\n可用工具：${req.tools?.map(t => t.name).join('、') || '无'}${req.maxTokens ? `\n输出上限：${req.maxTokens} tokens` : ''}` })
       let res: ChatResponse
@@ -254,17 +261,23 @@ async function executePair(
       usage.promptTokens += res.usage?.promptTokens ?? 0
       usage.completionTokens += res.usage?.completionTokens ?? 0
       usage.totalTokens += res.usage?.totalTokens ?? (res.usage?.promptTokens ?? 0) + (res.usage?.completionTokens ?? 0)
+      if (typeof res.usage?.cachedPromptTokens === 'number' && Number.isFinite(res.usage.cachedPromptTokens) && res.usage.cachedPromptTokens > 0) {
+        usage.cachedPromptTokens = (usage.cachedPromptTokens ?? 0) + res.usage.cachedPromptTokens
+      }
+      if (cost) cost.add(res.usage, model.pricing)
       account(res.content + (res.reasoningContent ?? '') + JSON.stringify(res.toolCalls) + JSON.stringify(res.providerContent ?? []))
       if (res.toolCalls.length > 16) throw new ResourceLimitError('资源保护：单轮工具调用超过 16 次上限')
       const reasoningContent = reasoningForLog(res.reasoningContent, redact)
+      const adjustments = res.adjustments?.length ? [...res.adjustments] : undefined
       transcript.push({ role: 'assistant', content: res.content, round,
         ...(reasoningContent ? { reasoningContent } : {}),
+        ...(adjustments ? { adjustments } : {}),
         startedAt: timing.startedAt, endedAt: timing.endedAt, durationMs: timing.durationMs,
         ...(res.toolCalls.length ? { toolCalls: res.toolCalls.map(t => ({ id: t.id, name: t.name, arguments: t.arguments })) } : {}),
       })
       if (reasoningContent) await emit({ kind: 'reasoning', round, message: '接口返回的推理说明', content: res.reasoningContent! })
-      await emit({ kind: 'model_end', round, message: `模型响应完成 · ${res.toolCalls.length ? `请求调用 ${res.toolCalls.length} 个工具` : '返回答案'}${reasoningContent ? '' : ' · 未返回推理说明'}`,
-        content: res.content, durationMs: timing.durationMs, finishReason: res.finishReason, usage: res.usage })
+      await emit({ kind: 'model_end', round, message: `模型响应完成 · ${res.toolCalls.length ? `请求调用 ${res.toolCalls.length} 个工具` : '返回答案'}${reasoningContent ? '' : ' · 未返回推理说明'}${adjustments ? ` · 已自动调整参数：${adjustments.join('、')}` : ''}`,
+        content: `${res.content}${adjustments ? `\n[参数调整] ${adjustments.join('；')}` : ''}`, durationMs: timing.durationMs, finishReason: res.finishReason, usage: res.usage })
       return res
     }
 
@@ -380,13 +393,14 @@ async function executePairRepeated(
   emit: (event: RunEventInput) => void | Promise<void>,
   redact: (text: string) => string,
   retain: (result: TaskResult) => TaskResult,
+  cost: CostTracker | null,
 ): Promise<TaskResult> {
   const repeat = Math.max(1, Math.floor(config.repeat ?? 1))
   const attempt = async (index: number) => {
     const step = (event: RunStep) => emit({ modelId: pair.model.id, taskId: pair.task.id, taskTitle: pair.task.title,
       attempt: index + 1, attempts: repeat, ...event })
     await step({ kind: 'attempt_start', message: `开始题目：${pair.task.title}` })
-    const result = retain(redactValue(await executePair(pair, config, logger, signal, step, redact), redact))
+    const result = retain(redactValue(await executePair(pair, config, logger, signal, step, redact, cost), redact))
     await step({ kind: 'attempt_end', message: `${result.error ? '执行失败' : result.passed ? '通过' : '未通过'} · 得分 ${(result.score * 100).toFixed(0)}%`,
       content: result.detail, error: result.error, passed: result.passed, score: result.score, durationMs: result.latencyMs, usage: result.tokens })
     return result
@@ -396,6 +410,7 @@ async function executePairRepeated(
   const attempts: AttemptResult[] = []
   for (let i = 0; i < repeat; i++) {
     if (signal?.aborted && attempts.length) break
+    if (cost?.exceeded && attempts.length) break
     const r = await attempt(i)
     attempts.push({
       passed: r.passed,
@@ -437,6 +452,8 @@ async function executePairRepeated(
       promptTokens: attempts.reduce((s, a) => s + (a.tokens?.promptTokens ?? 0), 0),
       completionTokens: attempts.reduce((s, a) => s + (a.tokens?.completionTokens ?? 0), 0),
       totalTokens: attempts.reduce((s, a) => s + (a.tokens?.totalTokens ?? 0), 0),
+      ...(attempts.some(a => typeof a.tokens?.cachedPromptTokens === 'number' && a.tokens.cachedPromptTokens > 0)
+        ? { cachedPromptTokens: attempts.reduce((s, a) => s + (a.tokens?.cachedPromptTokens ?? 0), 0) } : {}),
     },
     attempts,
     trace: attempts.flatMap(a => a.trace ?? []),
@@ -478,6 +495,8 @@ export async function runEvaluation(options: RunOptions): Promise<RunOutcome> {
   const { config, tasks, logger } = options
   validateBudget(config)
   validateWorkload(config.models.length, tasks.length, config.repeat ?? 1)
+  const costBudget = resolveCostBudget(config)
+  const cost = costBudget ? createCostTracker(costBudget) : null
   const evidence = createEvidenceBudget()
   const signal = options.signal ? AbortSignal.any([options.signal, evidence.controller.signal]) : evidence.controller.signal
   const startedAt = new Date()
@@ -513,7 +532,9 @@ export async function runEvaluation(options: RunOptions): Promise<RunOutcome> {
   const pairs: Pair[] = []
   for (const task of tasks) for (const original of config.models) {
     const budget = budgetFor(original,config)
-    const model = {...original, timeoutMs:budget.requestTimeoutMs, maxRetries:budget.maxRetries}
+    const model = {...original, timeoutMs:budget.requestTimeoutMs, maxRetries:budget.maxRetries,
+      ...((config.providerConcurrency ?? original.providerConcurrency) !== undefined
+        ? { providerConcurrency: config.providerConcurrency ?? original.providerConcurrency } : {})}
     const environmentError = !pythonAvailable && task.executionRuntime === 'python'
       ? 'Python 安全执行不可用：请运行 npm run setup:python 安装项目内 WASI 运行时；未发送该题模型请求'
       : task.dimension === 'coding' && task.executionRuntime !== 'python' && !jsRuntime.available
@@ -530,9 +551,9 @@ export async function runEvaluation(options: RunOptions): Promise<RunOutcome> {
   let done = 0
 
   await pool(pairs, config.concurrency ?? 3, async (pair, index) => {
-    // 中止后不再启动新任务；在途请求也接收取消信号，保留已完成结果
-    if (signal.aborted) return
-    const res = await executePairRepeated(pair, config, logger, signal, events.emit, events.redact, evidence.retain)
+    // 中止或达到费用上限后不再启动新任务；在途请求完成当前题目后保留结果
+    if (signal.aborted || cost?.exceeded) return
+    const res = await executePairRepeated(pair, config, logger, signal, events.emit, events.redact, evidence.retain, cost)
     results[index] = res
     const seq = ++done
     // 落盘失败不应该终止整场评测（结果仍在内存里，最后会写 results.json）
@@ -549,6 +570,9 @@ export async function runEvaluation(options: RunOptions): Promise<RunOutcome> {
   })
 
   await events.flush()
+  if (cost?.exceeded) logger.warn(cost.stopMessage())
+  if (cost?.unknownUsage) logger.warn(`有 ${cost.unknownUsage} 次响应缺少完整用量，未能计入费用上限`)
+  if (cost) logger.info(`估算已用费用：${cost.currency} ${cost.spent.toFixed(6)} / 上限 ${cost.maxCost}`)
 
   const finishedAt = new Date()
   // 中止时会留下空槽位，只保留真正跑完的结果
@@ -563,10 +587,11 @@ export async function runEvaluation(options: RunOptions): Promise<RunOutcome> {
     toolVersion: '0.1.0',
     config: {
       taxonomyVersion: TAXONOMY_VERSION,
-      runtime: { node: process.version, jsSandbox: process.platform === 'win32' ? 'windows-job-node-permission-vm' : 'unavailable', python: pythonRuntime },
+      runtime: { node: process.version, jsSandbox: sandboxBackend(), python: pythonRuntime },
       profile: config.profile ?? 'full',
       plannedTaskIds: tasks.map((t) => t.id),
-      benchmarkVersion: GRADER_VERSION,
+      benchmarkVersion: BENCHMARK_VERSION,
+      graderVersion: GRADER_VERSION,
       sourceHash: source.sha256,
       dimensions: config.dimensions,
       taskIds: config.taskIds,
@@ -579,6 +604,8 @@ export async function runEvaluation(options: RunOptions): Promise<RunOutcome> {
       seeds: config.seeds,
       seed: config.seeds?.[0] ?? config.seed ?? DEFAULT_SEED,
       repeat,
+      providerConcurrency: config.providerConcurrency,
+      maxCost: config.maxCost,
       models: config.models.map((m) => ({
         id: m.id,
         label: m.label,
@@ -597,7 +624,7 @@ export async function runEvaluation(options: RunOptions): Promise<RunOutcome> {
         id: t.id,
         subAbility: subAbilityFor(t),
         difficultyBasis: t.difficultyBasis ?? (t.difficulty === 1 ? '单步骤基础题' : t.difficulty === 2 ? '多约束或边界条件' : '多步骤、跨模块或失败恢复'),
-        version: t.version ?? GRADER_VERSION,
+        version: t.version ?? BENCHMARK_VERSION,
         dimension: t.dimension,
         title: t.title,
         difficulty: t.difficulty,
@@ -606,7 +633,7 @@ export async function runEvaluation(options: RunOptions): Promise<RunOutcome> {
         ...taskInput(t),
         inputHash: taskInputHash(t),
       })),
-    ...(evidence.controller.signal.aborted ? { stopReason: evidence.controller.signal.reason.message } : {}),
+    ...(cost?.exceeded ? { stopReason: cost.stopMessage() } : evidence.controller.signal.aborted ? { stopReason: evidence.controller.signal.reason.message } : {}),
   }, events.redact)
   // Attempts were sanitized after scoring. Share them with the report instead of copying every transcript again.
   const report: RunReport = { ...metadata, results: completed }
