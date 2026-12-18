@@ -78,8 +78,12 @@ export interface TaskSetDetail extends TaskSetSummary {
     difficultyBasis: string | null
     version: string | null
     executionRuntime: string | null
+    timeoutMs: number | null
     grading: TaskGrader | { type: 'builtin' }
+    /** 用户显式填写的示例答案；为空时由判定规则自动生成。 */
     sampleAnswer: string | null
+    /** 实际用于 Mock 的参考输出（显式示例或自动生成）。 */
+    mockSample: string | null
   }>
 }
 
@@ -206,8 +210,7 @@ function parseGrader(value: unknown, label: string): TaskGrader {
   return grader
 }
 
-function parseTaskSpec(value: unknown, index: number, seen: Set<string>): ImportedTaskSpec {
-  const label = `tasks[${index}]`
+function parseTaskSpec(value: unknown, label: string, seen: Set<string>): ImportedTaskSpec {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TaskSetError(400, `${label}必须是对象`)
   const raw = value as Record<string, unknown>
   const id = text(raw.id, `${label}.id`, 1, 64)
@@ -268,16 +271,22 @@ export function parseTaskSetDocument(value: unknown): TaskSetDocument {
   const name = text(raw.name, 'name', 1, 60)
   const description = optionalText(raw.description, 'description', 500)
   const version = optionalText(raw.version, 'version', 40)
-  if (!Array.isArray(raw.tasks) || !raw.tasks.length) throw new TaskSetError(400, 'tasks 必须是非空数组')
+  if (!Array.isArray(raw.tasks)) throw new TaskSetError(400, 'tasks 必须是数组（可以创建空题集后再添加题目）')
   if (raw.tasks.length > MAX_IMPORTED_TASKS) throw new TaskSetError(400, `每个题集最多导入 ${MAX_IMPORTED_TASKS} 道题`)
   const seen = new Set<string>()
-  const tasks = raw.tasks.map((task, index) => parseTaskSpec(task, index, seen))
+  const tasks = raw.tasks.map((task, index) => parseTaskSpec(task, `tasks[${index}]`, seen))
   if (JSON.stringify(tasks).length > 4_000_000) throw new TaskSetError(400, '题集内容过大，请拆分为多个题集')
   return {
     name, tasks,
     ...(description ? { description } : {}),
     ...(version ? { version } : {}),
   }
+}
+
+/** 校验单道题目；用于在自定义题集中添加或修改题目。 */
+export function parseSingleTask(value: unknown, existingIds: string[] = [], replacingId?: string): ImportedTaskSpec {
+  const seen = new Set(existingIds.filter(id => id !== replacingId))
+  return parseTaskSpec(value, '题目', seen)
 }
 
 function answerLine(output: string): string | undefined {
@@ -515,8 +524,10 @@ export function taskSetDetail(id: string, customSets: StoredTaskSet[] = [], seed
         difficultyBasis: task.difficultyBasis ?? null,
         version: task.version ?? null,
         executionRuntime: task.executionRuntime ?? null,
+        timeoutMs: task.timeoutMs ?? null,
         grading: { type: 'builtin' },
         sampleAnswer: null,
+        mockSample: null,
       })),
     }
   }
@@ -542,8 +553,10 @@ export function taskSetDetail(id: string, customSets: StoredTaskSet[] = [], seed
       difficultyBasis: spec.difficultyBasis ?? null,
       version: spec.version ?? null,
       executionRuntime: null,
+      timeoutMs: spec.timeoutMs ?? null,
       grading: spec.grading,
-      sampleAnswer: spec.sampleAnswer ?? sampleForGrader(spec.grading) ?? null,
+      sampleAnswer: spec.sampleAnswer ?? null,
+      mockSample: spec.sampleAnswer ?? sampleForGrader(spec.grading) ?? null,
     })),
   }
 }

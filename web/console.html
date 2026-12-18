@@ -75,7 +75,10 @@
       <aside class="panel tasksets-sidebar" aria-label="题集列表">
         <div class="tasksets-sidebar-head">
           <div><h2>题集列表</h2><p class="note" id="tasksets-count" role="status">正在读取题集…</p></div>
-          <button class="btn btn-primary btn-sm" id="taskset-import-open" type="button"><span data-icon="plus"></span>导入题集</button>
+          <div class="tasksets-sidebar-actions">
+            <button class="btn btn-primary btn-sm" id="taskset-create-open" type="button"><span data-icon="plus"></span>新建题集</button>
+            <button class="btn btn-sm" id="taskset-import-open" type="button">导入题集</button>
+          </div>
         </div>
         <p class="note tasksets-message" id="tasksets-message" role="status" hidden></p>
         <div class="taskset-list" id="taskset-list"><div class="empty">正在读取题集…</div></div>
@@ -303,6 +306,172 @@
     <div class="foot">
       <button class="btn btn-text" type="button" id="taskset-template">下载示例模板</button>
       <button class="btn btn-primary" type="submit" id="taskset-import-submit">导入</button>
+    </div>
+  </form>
+</dialog>
+<dialog class="form-dialog" id="taskset-create-dialog" aria-labelledby="taskset-create-title">
+  <div class="dialog-heading">
+    <span class="dialog-symbol" data-icon="tasksets" aria-hidden="true"></span>
+    <h2 id="taskset-create-title">新建题集</h2>
+    <button class="icon-button" type="button" id="taskset-create-close" aria-label="关闭新建题集"><span data-icon="close"></span></button>
+  </div>
+  <form class="form" id="taskset-create-form">
+    <p class="group-help">创建一个空白题集，保存后可以逐道添加和调整题目。</p>
+    <div class="field">
+      <label for="taskset-create-name">题集名称</label>
+      <input class="input" id="taskset-create-name" maxlength="60" required placeholder="例如：客服质检题集">
+    </div>
+    <div class="field">
+      <label for="taskset-create-desc">说明（可选）</label>
+      <textarea class="input task-editor-textarea" id="taskset-create-desc" rows="3" maxlength="500" placeholder="这份题集用于测试什么？"></textarea>
+    </div>
+    <div class="field">
+      <label for="taskset-create-version">版本号（可选）</label>
+      <input class="input" id="taskset-create-version" maxlength="40" placeholder="1.0">
+    </div>
+    <div class="msg" id="taskset-create-msg" role="alert"></div>
+    <div class="foot">
+      <button class="btn" type="button" id="taskset-create-cancel">取消</button>
+      <button class="btn btn-primary" type="submit" id="taskset-create-submit">创建题集</button>
+    </div>
+  </form>
+</dialog>
+<dialog class="form-dialog taskset-import-dialog task-editor-dialog" id="task-editor-dialog" aria-labelledby="task-editor-title">
+  <div class="dialog-heading">
+    <span class="dialog-symbol" data-icon="tasksets" aria-hidden="true"></span>
+    <h2 id="task-editor-title">添加题目</h2>
+    <button class="icon-button" type="button" id="task-editor-close" aria-label="关闭题目编辑"><span data-icon="close"></span></button>
+  </div>
+  <form class="form" id="task-editor-form">
+    <div class="task-editor-grid">
+      <div class="field">
+        <label for="task-id">题目编号</label>
+        <input class="input" id="task-id" maxlength="64" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]*" placeholder="例如 cs-001">
+      </div>
+      <div class="field">
+        <label for="task-dimension">能力类别</label>
+        <select class="select" id="task-dimension">
+          <option value="reasoning">推理与数学</option>
+          <option value="instruction">指令遵循</option>
+          <option value="coding">编码能力</option>
+          <option value="context">长上下文</option>
+          <option value="tools">工具调用</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="task-difficulty">难度</label>
+        <select class="select" id="task-difficulty">
+          <option value="1">1 · 基础</option>
+          <option value="2">2 · 中等</option>
+          <option value="3">3 · 困难</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="task-title">标题</label>
+      <input class="input" id="task-title" maxlength="120" required placeholder="这道题考查什么？">
+    </div>
+    <div class="field">
+      <label for="task-prompt">题目提示词</label>
+      <textarea class="input task-editor-textarea" id="task-prompt" rows="5" required placeholder="发送给模型的具体题目内容"></textarea>
+    </div>
+    <div class="field">
+      <label for="task-system">系统提示词（可选）</label>
+      <textarea class="input task-editor-textarea" id="task-system" rows="2"></textarea>
+    </div>
+    <div class="field">
+      <label for="task-grading-type">判定方式</label>
+      <select class="select" id="task-grading-type">
+        <option value="exact">完全匹配 · 输出与预期答案一致</option>
+        <option value="oneOf">多选一 · 命中任一可接受答案</option>
+        <option value="contains">包含关键词 · 必须包含指定内容</option>
+        <option value="regex">正则匹配 · 满足指定格式</option>
+        <option value="json">JSON 一致 · 解析后与预期结构相同</option>
+        <option value="number">数值容差 · 数字答案在误差范围内</option>
+      </select>
+    </div>
+    <div class="task-grader-group" data-grader-group="exact">
+      <div class="field">
+        <label for="task-exact-expected">预期答案</label>
+        <input class="input" id="task-exact-expected" placeholder="模型输出需要完全一致的内容">
+      </div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="task-exact-answer">从「答案：」行提取答案</label>
+        <label class="check"><input type="checkbox" id="task-exact-case">忽略大小写</label>
+        <label class="check"><input type="checkbox" id="task-exact-ws" checked>忽略多余空白</label>
+      </div>
+    </div>
+    <div class="task-grader-group" data-grader-group="oneOf" hidden>
+      <div class="field">
+        <label for="task-oneof-expected">可接受答案（每行一个）</label>
+        <textarea class="input task-editor-textarea task-editor-code" id="task-oneof-expected" rows="3" placeholder="例如：&#10;384&#10;三百八十四"></textarea>
+      </div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="task-oneof-answer">从「答案：」行提取答案</label>
+        <label class="check"><input type="checkbox" id="task-oneof-case">忽略大小写</label>
+        <label class="check"><input type="checkbox" id="task-oneof-ws" checked>忽略多余空白</label>
+      </div>
+    </div>
+    <div class="task-grader-group" data-grader-group="contains" hidden>
+      <div class="field">
+        <label for="task-contains-expected">必须包含的关键词（每行一个）</label>
+        <textarea class="input task-editor-textarea task-editor-code" id="task-contains-expected" rows="3" placeholder="例如：&#10;退款&#10;审核"></textarea>
+      </div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="task-contains-answer">从「答案：」行提取答案</label>
+        <label class="check"><input type="checkbox" id="task-contains-case">忽略大小写</label>
+      </div>
+    </div>
+    <div class="task-grader-group" data-grader-group="regex" hidden>
+      <div class="task-editor-grid task-editor-grid-2">
+        <div class="field">
+          <label for="task-regex-pattern">正则表达式模式</label>
+          <input class="input task-editor-code" id="task-regex-pattern" placeholder="例如：function\s+double\s*\(">
+        </div>
+        <div class="field">
+          <label for="task-regex-flags">标志（可选）</label>
+          <input class="input task-editor-code" id="task-regex-flags" maxlength="8" placeholder="例如：i、m、s、u">
+        </div>
+      </div>
+    </div>
+    <div class="task-grader-group" data-grader-group="json" hidden>
+      <div class="field">
+        <label for="task-json-expected">预期 JSON</label>
+        <textarea class="input task-editor-textarea task-editor-code" id="task-json-expected" rows="4" placeholder='{"ok": true}'></textarea>
+      </div>
+    </div>
+    <div class="task-grader-group" data-grader-group="number" hidden>
+      <div class="task-editor-grid task-editor-grid-2">
+        <div class="field">
+          <label for="task-number-expected">预期数字</label>
+          <input class="input" id="task-number-expected" type="number" step="any" placeholder="例如 384">
+        </div>
+        <div class="field">
+          <label for="task-number-tolerance">允许误差（可选）</label>
+          <input class="input" id="task-number-tolerance" type="number" step="any" min="0" placeholder="默认 0.000001">
+        </div>
+      </div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="task-number-answer">从「答案：」行提取数字</label>
+      </div>
+    </div>
+    <div class="field">
+      <label for="task-sample">示例答案 / 参考输出（可选）</label>
+      <textarea class="input task-editor-textarea task-editor-code" id="task-sample" rows="2" placeholder="留空时会按判定规则自动生成 Mock 参考答案"></textarea>
+    </div>
+    <details class="methodology task-editor-more">
+      <summary>更多设置</summary>
+      <div class="task-editor-grid">
+        <div class="field"><label for="task-subability">子能力（可选）</label><input class="input" id="task-subability" maxlength="60"></div>
+        <div class="field"><label for="task-difficulty-basis">难度依据（可选）</label><input class="input" id="task-difficulty-basis" maxlength="200"></div>
+        <div class="field"><label for="task-version">题目版本（可选）</label><input class="input" id="task-version" maxlength="60"></div>
+        <div class="field"><label for="task-timeout">超时毫秒（可选）</label><input class="input" id="task-timeout" type="number" min="1000" max="3600000" step="1000"></div>
+      </div>
+    </details>
+    <div class="msg" id="task-editor-msg" role="alert"></div>
+    <div class="foot">
+      <button class="btn" type="button" id="task-editor-cancel">取消</button>
+      <button class="btn btn-primary" type="submit" id="task-editor-submit">添加题目</button>
     </div>
   </form>
 </dialog>

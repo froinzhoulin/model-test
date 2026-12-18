@@ -20,7 +20,7 @@ import { auditHumanReviews } from '../reviewAudit.ts'
 import { runEvaluation } from '../runner.ts'
 import { ALL_TASKS, selectTasks, tasksByDimension } from '../tasks/index.ts'
 import {
-  BUILTIN_TASK_SETS, TaskSetError, createStoredTaskSet, customProfileSummary, selectTasksForProfile,
+  BUILTIN_TASK_SETS, TaskSetError, createStoredTaskSet, customProfileSummary, parseSingleTask, selectTasksForProfile,
   taskSetDetail, taskSetSummaries, tasksFromStoredSet,
 } from '../taskSets.ts'
 import type { CostControlSnapshot, ModelConfig, ProviderKind, RunConfig, RunReport, RunEvent } from '../types.ts'
@@ -513,6 +513,73 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
           raw.taskSets = sets.filter(set => set.id !== id)
         })
         return send(res, 200, { deleted: true })
+      }
+
+      const taskSetTasksMatch = url.pathname.match(/^\/api\/task-sets\/([A-Za-z0-9][A-Za-z0-9-]{0,63})\/tasks$/)
+      const taskSetTaskMatch = url.pathname.match(/^\/api\/task-sets\/([A-Za-z0-9][A-Za-z0-9-]{0,63})\/tasks\/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/)
+      const taskSetOrderMatch = url.pathname.match(/^\/api\/task-sets\/([A-Za-z0-9][A-Za-z0-9-]{0,63})\/order$/)
+      const editableSet = (raw: RawConfig, id: string) => {
+        if (BUILTIN_TASK_SETS.some(set => set.id === id)) throw new RequestError(400, '内置题集为只读，不能修改题目')
+        const sets = raw.taskSets ?? []
+        const set = sets.find(item => item.id === id)
+        if (!set) throw new RequestError(404, '题集不存在或已删除')
+        return set
+      }
+      if (method === 'POST' && taskSetTasksMatch) {
+        const id = taskSetTasksMatch[1]
+        const body = await readJson(req, 5_000_000)
+        const detail = await updateRawConfig(configPath, raw => {
+          const set = editableSet(raw, id)
+          if (set.tasks.length >= 300) throw new TaskSetError(400, '每个题集最多 300 道题')
+          set.tasks.push(parseSingleTask(body, set.tasks.map(task => task.id)))
+          set.updatedAt = new Date().toISOString()
+          return taskSetDetail(id, raw.taskSets ?? [])
+        })
+        return send(res, 201, { set: detail })
+      }
+      if (method === 'PUT' && taskSetTaskMatch) {
+        const [, id, taskId] = taskSetTaskMatch
+        const body = await readJson(req, 5_000_000)
+        const detail = await updateRawConfig(configPath, raw => {
+          const set = editableSet(raw, id)
+          const index = set.tasks.findIndex(task => task.id === taskId)
+          if (index < 0) throw new RequestError(404, '题目不存在或已删除')
+          set.tasks[index] = parseSingleTask(body, set.tasks.map(task => task.id), taskId)
+          set.updatedAt = new Date().toISOString()
+          return taskSetDetail(id, raw.taskSets ?? [])
+        })
+        return send(res, 200, { set: detail })
+      }
+      if (method === 'DELETE' && taskSetTaskMatch) {
+        const [, id, taskId] = taskSetTaskMatch
+        const detail = await updateRawConfig(configPath, raw => {
+          const set = editableSet(raw, id)
+          const index = set.tasks.findIndex(task => task.id === taskId)
+          if (index < 0) throw new RequestError(404, '题目不存在或已删除')
+          set.tasks.splice(index, 1)
+          set.updatedAt = new Date().toISOString()
+          return taskSetDetail(id, raw.taskSets ?? [])
+        })
+        return send(res, 200, { set: detail })
+      }
+      if (method === 'PUT' && taskSetOrderMatch) {
+        const id = taskSetOrderMatch[1]
+        const body = await readJson(req)
+        const order = body.taskIds
+        if (!Array.isArray(order) || order.some(item => typeof item !== 'string')) {
+          throw new RequestError(400, 'taskIds 必须是题目编号数组')
+        }
+        const detail = await updateRawConfig(configPath, raw => {
+          const set = editableSet(raw, id)
+          const byId = new Map(set.tasks.map(task => [task.id, task]))
+          if (order.length !== set.tasks.length || new Set(order).size !== order.length || order.some(item => !byId.has(item as string))) {
+            throw new RequestError(400, '题目列表已变化，请刷新后重试')
+          }
+          set.tasks = (order as string[]).map(item => byId.get(item)!)
+          set.updatedAt = new Date().toISOString()
+          return taskSetDetail(id, raw.taskSets ?? [])
+        })
+        return send(res, 200, { set: detail })
       }
 
       const presetMatch = url.pathname.match(/^\/api\/presets\/([a-zA-Z0-9-]+)$/)

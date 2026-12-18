@@ -807,7 +807,7 @@
     var value = this.value;
     if (value.indexOf('custom:') === 0) {
       var set = ((state && state.taskSets) || []).find(function (item) { return item.profile === value; });
-      $('profile-hint').textContent = set ? '使用导入的题集「' + set.name + '」，共 ' + set.taskCount + ' 道题。' : '请选择题集。';
+      $('profile-hint').textContent = set ? '使用自定义题集「' + set.name + '」，共 ' + set.taskCount + ' 道题。' : '请选择题集。';
     } else {
       $('profile-hint').textContent = hints[value] || '';
     }

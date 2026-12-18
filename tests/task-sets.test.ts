@@ -216,3 +216,94 @@ test('控制台题集 API：查看内容、导入、模板占用保护、删除�
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('控制台题集 API：新建题集并添加、修改、排序与删除题目', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'mt-tasksets-edit-'))
+  const configPath = path.join(dir, 'models.json')
+  await writeFile(configPath, JSON.stringify({ models: [], run: { concurrency: 1 } }), 'utf8')
+  const server = await startConsole({ port: 0, configPath, webDir: WEB_DIR, outputDir: path.join(dir, 'reports') })
+  const addr = server.address()
+  const base = `http://127.0.0.1:${addr && typeof addr === 'object' ? addr.port : 0}`
+  const request = async (url: string, init?: RequestInit) => {
+    const response = await fetch(base + url, init)
+    return { status: response.status, body: await response.json() }
+  }
+  const jsonHeaders = { 'content-type': 'application/json' }
+  try {
+    const created = await request('/api/task-sets', { method: 'POST', headers: jsonHeaders,
+      body: JSON.stringify({ name: '可编辑题集', description: '新建后调整', version: '0.1', tasks: [] }) })
+    assert.equal(created.status, 201)
+    const id = created.body.set.id
+    assert.equal(created.body.set.taskCount, 0)
+    let detail = await request('/api/task-sets/' + id)
+    assert.deepEqual(detail.body.set.tasks, [])
+
+    const first = {
+      id: 'edit-001', dimension: 'reasoning', title: '第一题', difficulty: 1,
+      prompt: '1 + 1 等于多少？最后一行输出「答案：2」。',
+      grading: { type: 'exact', expected: '2', fromAnswerLine: true },
+    }
+    const second = {
+      id: 'edit-002', dimension: 'instruction', title: '第二题', difficulty: 2,
+      prompt: '输出 {"ok":true}', grading: { type: 'json', expected: { ok: true } },
+    }
+    const added = await request('/api/task-sets/' + id + '/tasks', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(first) })
+    assert.equal(added.status, 201)
+    assert.equal(added.body.set.tasks.length, 1)
+    assert.equal(added.body.set.tasks[0].timeoutMs, null)
+    assert.equal(added.body.set.tasks[0].sampleAnswer, null)
+    assert.equal(added.body.set.tasks[0].mockSample, '答案：2')
+    const addedSecond = await request('/api/task-sets/' + id + '/tasks', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(second) })
+    assert.equal(addedSecond.status, 201)
+    assert.deepEqual(addedSecond.body.set.tasks.map((task: { id: string }) => task.id), ['edit-001', 'edit-002'])
+
+    const duplicateId = await request('/api/task-sets/' + id + '/tasks', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(first) })
+    assert.equal(duplicateId.status, 400)
+    assert.match(duplicateId.body.error, /重复/)
+    const invalid = await request('/api/task-sets/' + id + '/tasks', { method: 'POST', headers: jsonHeaders,
+      body: JSON.stringify({ ...first, id: 'edit-bad', grading: { type: 'exact' } }) })
+    assert.equal(invalid.status, 400)
+
+    const edited = await request('/api/task-sets/' + id + '/tasks/edit-001', { method: 'PUT', headers: jsonHeaders,
+      body: JSON.stringify({ ...first, title: '修改后的第一题', prompt: '计算 2 + 2。', difficulty: 3,
+        grading: { type: 'number', expected: 4, tolerance: 0.01, fromAnswerLine: true }, sampleAnswer: '答案：4', timeoutMs: 5000 }) })
+    assert.equal(edited.status, 200)
+    const changed = edited.body.set.tasks.find((task: { id: string }) => task.id === 'edit-001')
+    assert.equal(changed.title, '修改后的第一题')
+    assert.equal(changed.difficulty, 3)
+    assert.equal(changed.grading.type, 'number')
+    assert.equal(changed.grading.tolerance, 0.01)
+    assert.equal(changed.sampleAnswer, '答案：4')
+    assert.equal(changed.timeoutMs, 5000)
+    // 与第一题示例答案一致的判定器能够通过
+    const taskModel = tasksFromStoredSet(JSON.parse(await readFile(configPath, 'utf8')).taskSets[0])
+      .find((task: { id: string }) => task.id === 'edit-001')!
+    assert.equal((await taskModel.check(context('过程略\n答案：4.005'))).passed, true)
+    assert.equal((await taskModel.check(context('答案：4.5'))).passed, false)
+
+    const reordered = await request('/api/task-sets/' + id + '/order', { method: 'PUT', headers: jsonHeaders,
+      body: JSON.stringify({ taskIds: ['edit-002', 'edit-001'] }) })
+    assert.equal(reordered.status, 200)
+    assert.deepEqual(reordered.body.set.tasks.map((task: { id: string }) => task.id), ['edit-002', 'edit-001'])
+    const badOrder = await request('/api/task-sets/' + id + '/order', { method: 'PUT', headers: jsonHeaders,
+      body: JSON.stringify({ taskIds: ['edit-002'] }) })
+    assert.equal(badOrder.status, 400)
+
+    const removedTask = await request('/api/task-sets/' + id + '/tasks/edit-002', { method: 'DELETE' })
+    assert.equal(removedTask.status, 200)
+    assert.deepEqual(removedTask.body.set.tasks.map((task: { id: string }) => task.id), ['edit-001'])
+    assert.equal((await request('/api/task-sets/' + id + '/tasks/missing', { method: 'DELETE' })).status, 404)
+    assert.equal((await request('/api/task-sets/full/tasks', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(first) })).status, 400)
+
+    const stored = JSON.parse(await readFile(configPath, 'utf8'))
+    assert.equal(stored.taskSets.length, 1)
+    assert.equal(stored.taskSets[0].tasks.length, 1)
+    assert.equal(stored.taskSets[0].tasks[0].title, '修改后的第一题')
+    const html = await (await fetch(`${base}/`)).text()
+    assert.ok(html.includes('taskset-create-dialog'))
+    assert.ok(html.includes('task-editor-dialog'))
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await rm(dir, { recursive: true, force: true })
+  }
+})
