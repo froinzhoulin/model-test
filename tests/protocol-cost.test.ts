@@ -249,6 +249,27 @@ test('费用计算：缓存输入单价、缺失用量不补零与费用上限�
   assert.equal(unpriced.totalEstimatedCost, null)
 })
 
+test('费用预估：模型级输出上限和运行覆盖值用于计算费用区间', () => {
+  const pricing = { currency: 'CNY', inputPerMillion: 0, outputPerMillion: 1_000_000 }
+  const config: RunConfig = { models: [
+    { id: 'anthropic', label: 'Anthropic', provider: 'anthropic', model: 'a', pricing, params: { max_tokens: 8192 } },
+    { id: 'openai', label: 'OpenAI', provider: 'openai', model: 'b', pricing, params: { max_tokens: 512, max_completion_tokens: 3072 } },
+    { id: 'ollama', label: 'Ollama', provider: 'ollama', model: 'c', pricing, params: { options: { num_predict: 256 } } },
+    { id: 'default', label: 'Default', provider: 'anthropic', model: 'd', pricing },
+  ] }
+  const tasks = selectTasks({ taskIds: ['rsn-001'] })
+  const estimate = estimateRunCost(config, tasks)
+  assert.deepEqual(estimate.models.map(model => model.maxOutputTokens), [8192, 3072, 256, 2048])
+  assert.deepEqual(estimate.models.map(model => model.completionTokens), [1024, 1024, 256, 1024])
+  assert.deepEqual(estimate.models.map(model => model.upperBoundCost), [8192, 3072, 256, 2048])
+  assert.equal(estimate.totalUpperBoundCost, 13568)
+
+  const overridden = estimateRunCost({ ...config, maxTokens: 384, repeat: 2 }, tasks)
+  assert.deepEqual(overridden.models.map(model => model.maxOutputTokens), [384, 384, 384, 384])
+  assert.deepEqual(overridden.models.map(model => model.estimatedCost), [768, 768, 768, 768])
+  assert.equal(overridden.totalUpperBoundCost, 3072)
+})
+
 test('运行器：达到费用上限后停止发起新的采样并保留已完成结果', async () => {
   resetProviderRateState()
   let calls = 0

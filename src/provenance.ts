@@ -3,8 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import type { Task } from './tasks/types.ts'
 import type { ModelConfig, RunConfig } from './types.ts'
 import { budgetFor } from './budget.ts'
-export const BENCHMARK_VERSION = '2026.12-v1'
-export const GRADER_VERSION = '2026.12-v13'
+export const BENCHMARK_VERSION = '2026.12-v2'
+export const GRADER_VERSION = '2026.12-v14'
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 export function taskInput(task: Task) {
   return { executionRuntime: task.executionRuntime, prompt: task.prompt, system: task.system, messages: task.messages, tools: task.tools,

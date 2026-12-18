@@ -1,34 +1,27 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { buildHardTasks } from '../src/tasks/hard.ts'
 import { buildTasks, selectTasks } from '../src/tasks/index.ts'
-import type { CheckContext, Task } from '../src/tasks/types.ts'
-
-/** 用 mock 脚本还原一次「模型作答」的上下文。 */
-function ctxFor(task: Task): CheckContext {
-  const ctx: CheckContext = { task, output: '', messages: [], toolCalls: [], toolResults: [], transcript: [] }
-  const impl = task.createToolImpl?.() ?? task.toolImpl
-  for (const turn of task.mock ?? []) {
-    ctx.transcript.push({ role: 'assistant', content: turn.assistant, toolCalls: turn.toolCalls })
-    if (!turn.toolCalls?.length) ctx.output = turn.assistant
-    for (const call of turn.toolCalls ?? []) {
-      const content = impl!(call.name, call.arguments)
-      ctx.toolCalls.push(call)
-      ctx.toolResults.push({ name: call.name, content })
-      ctx.transcript.push({ role: 'tool', toolName: call.name, content })
-    }
-  }
-  return ctx
-}
+import { replayMock } from '../scripts/replay-mock.ts'
 
 const SEEDS = [1, 20260101, 999983]
+
+test('难题自检命令回放工具证据并通过全部种子', () => {
+  const script = fileURLToPath(new URL('../scripts/verify-hard.ts', import.meta.url))
+  const result = spawnSync(process.execPath, [script], { encoding: 'utf8', windowsHide: true, timeout: 30_000 })
+  assert.ifError(result.error)
+  assert.equal(result.status, 0, result.stderr + result.stdout)
+  assert.match(result.stdout, /全部通过/)
+})
 
 test('参数化难题：每个种子的参考实现都必须满分', async () => {
   const problems: string[] = []
 
   for (const seed of SEEDS) {
     for (const task of buildHardTasks(seed)) {
-      const outcome = await task.check(ctxFor(task))
+      const outcome = await task.check(replayMock(task))
       if (!outcome.passed || outcome.score < 1) {
         problems.push(`seed=${seed} ${task.id} 参考实现未通过：${outcome.detail}`)
       }

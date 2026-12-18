@@ -3,24 +3,7 @@
  * 运行：node scripts/verify-hard.ts
  */
 import { buildHardTasks } from '../src/tasks/hard.ts'
-import type { CheckContext, Task } from '../src/tasks/types.ts'
-
-function ctxFor(task: Task): CheckContext {
-  const mock = task.mock ?? []
-  const toolCalls = mock.flatMap((m) =>
-    (m.toolCalls ?? []).map((c, i) => ({ id: c.id ?? `call_${i}`, name: c.name, arguments: c.arguments ?? {} })),
-  )
-  const assistants = mock.filter((m) => !m.toolCalls?.length)
-  const output = assistants.length ? assistants[assistants.length - 1].assistant : ''
-  return {
-    task,
-    output,
-    messages: [],
-    toolCalls,
-    toolResults: [],
-    transcript: [],
-  }
-}
+import { replayMock } from './replay-mock.ts'
 
 const seeds = [1, 20260101, 999983]
 const problems: string[] = []
@@ -29,12 +12,11 @@ const promptBySeed = new Map<string, Map<number, string>>()
 for (const seed of seeds) {
   const tasks = buildHardTasks(seed)
   for (const task of tasks) {
-    const ctx = ctxFor(task)
     let outcome
     try {
-      outcome = await task.check(ctx)
+      outcome = await task.check(replayMock(task))
     } catch (err) {
-      problems.push(`seed=${seed} ${task.id} 判定器抛错：${(err as Error).message}`)
+      problems.push(`seed=${seed} ${task.id} 回放或判分异常：${(err as Error).message}`)
       continue
     }
     if (!outcome.passed || outcome.score < 1) {

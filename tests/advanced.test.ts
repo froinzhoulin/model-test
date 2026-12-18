@@ -1,23 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildAdvancedTasks } from '../src/tasks/advanced.ts'
-import type { CheckContext, Task } from '../src/tasks/types.ts'
-
-function replay(task: Task, script = task.mock!): CheckContext {
-  const ctx: CheckContext = { task, output: '', messages: [], toolCalls: [], toolResults: [], transcript: [] }
-  const impl = task.createToolImpl?.() ?? task.toolImpl
-  for (const turn of script) {
-    ctx.transcript.push({ role: 'assistant', content: turn.assistant, toolCalls: turn.toolCalls })
-    if (!turn.toolCalls?.length) ctx.output = turn.assistant
-    for (const call of turn.toolCalls ?? []) {
-      ctx.toolCalls.push(call)
-      const content = impl!(call.name, call.arguments)
-      ctx.toolResults.push({ name: call.name, content })
-      ctx.transcript.push({ role: 'tool', toolName: call.name, content })
-    }
-  }
-  return ctx
-}
+import type { CheckContext } from '../src/tasks/types.ts'
+import { replayMock as replay } from '../scripts/replay-mock.ts'
 
 const SEEDS = [1, 20260101, 999983]
 
@@ -41,6 +26,61 @@ test('进阶难题：10 道题均随种子生成，参考实现全部满分且�
 test('进阶难题：题面随种子变化', () => {
   const a = buildAdvancedTasks(11), b = buildAdvancedTasks(12)
   for (let i = 0; i < a.length; i++) assert.notEqual(a[i].prompt, b[i].prompt, a[i].id)
+})
+
+test('adv-r01：从题面独立穷举，每个种子恰有一个解且判分一致', async () => {
+  function* permutations(names: string[]): Generator<string[]> {
+    if (!names.length) yield []
+    for (const name of names) {
+      for (const rest of permutations(names.filter(other => other !== name))) yield [name, ...rest]
+    }
+  }
+
+  for (const seed of [...SEEDS, 5, 777, -1, 0, 42]) {
+    const task = buildAdvancedTasks(seed).find(task => task.id === 'adv-r01')!
+    const names = task.prompt.match(/^七位同事 (.+) 被安排/m)![1].split('、')
+    const target = task.prompt.match(/^问：(\S+) 排在周几/m)![1]
+    const clues = task.prompt.split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2))
+    const solutions = [...permutations(names)].filter(layout => {
+      const day = (name: string) => layout.indexOf(name) + 1
+      return clues.every(clue => {
+        const adjacent = clue.match(/^(\S+) 紧挨在 (\S+) 的前一位$/)
+        if (adjacent) return day(adjacent[2]) - day(adjacent[1]) === 1
+        const before = clue.match(/^(\S+) 排在 (\S+) 之前$/)
+        if (before) return day(before[1]) < day(before[2])
+        const gap = clue.match(/^(\S+) 与 (\S+) 之间恰好隔着 (\d+) 人$/)
+        if (gap) return Math.abs(day(gap[1]) - day(gap[2])) === Number(gap[3]) + 1
+        const nonAdjacent = clue.match(/^(\S+) 与 (\S+) 不相邻$/)
+        if (nonAdjacent) return Math.abs(day(nonAdjacent[1]) - day(nonAdjacent[2])) > 1
+        const fixed = clue.match(/^(\S+) (不?)排在第 (\d+) 位$/)
+        if (fixed) return (day(fixed[1]) === Number(fixed[3])) !== Boolean(fixed[2])
+        assert.fail(`无法解析排班线索：${clue}`)
+      })
+    })
+    assert.equal(solutions.length, 1, `seed=${seed} 的题面应恰好有一个解`)
+    const expected = solutions[0].indexOf(target) + 1
+    for (let day = 1; day <= 7; day++) {
+      const outcome = await task.check({ ...replay(task), output: `答案：${day}` })
+      assert.equal(outcome.passed, day === expected, `seed=${seed} 第 ${day} 天判分错误`)
+    }
+  }
+})
+
+test('adv-t01：首次查订单必须在事件返回后，暂时错误后恰好重试一次', async () => {
+  const task = buildAdvancedTasks(20260101).find(task => task.id === 'adv-t01')!
+  const [lookup, firstOrder, retryOrder, ...remaining] = task.mock!
+  const combined = { assistant: '', toolCalls: [...lookup.toolCalls!, ...firstOrder.toolCalls!] }
+  const scripts = [
+    [firstOrder, lookup, retryOrder, ...remaining],
+    [combined, retryOrder, ...remaining],
+    [lookup, firstOrder, retryOrder, { ...retryOrder, toolCalls: [{ ...retryOrder.toolCalls![0], id: 'extra-order' }] }, ...remaining],
+  ]
+  assert.equal((await task.check(replay(task))).score, 1)
+  for (const script of scripts) {
+    const outcome = await task.check(replay(task, script))
+    assert.equal(outcome.passed, false)
+    assert.ok(outcome.score < 1)
+  }
 })
 
 test('进阶难题：关键错误答案被拒绝', async () => {

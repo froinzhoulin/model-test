@@ -55,8 +55,6 @@ function buildR01(seed: number): Task {
   const r = taskRng(seed, 'adv-r01')
   const pool = ['陈默', '林夏', '周航', '苏晚', '顾言', '沈清', '许知', '程野', '韩宁', '吴桐']
   const names = shuffle(r, pool).slice(0, 7)
-  const days = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
-  const all = permutations(names)
   // 先构造一个随机真解，再从真解提炼线索；持续筛选直到唯一解。
   const solution = shuffle(r, names)
   const pos = (p: string[], name: string) => p.indexOf(name) + 1
@@ -69,29 +67,24 @@ function buildR01(seed: number): Task {
     for (let j = i + 1; j < 7; j++) {
       const a = solution[i], b = solution[j]
       cluePool.push({ text: `${a} 排在 ${b} 之前`, ok: p => pos(p, a) < pos(p, b) })
-      if (j - i >= 2) cluePool.push({ text: `${a} 与 ${b} 之间恰好隔着 ${j - i - 1} 人`, ok: p => pos(p, b) - pos(p, a) === j - i })
-      else cluePool.push({ text: `${a} 与 ${b} 不相邻`, ok: p => Math.abs(pos(p, a) - pos(p, b)) !== 1 })
-      if (j - i >= 2) cluePool.push({ text: `${a} 与 ${b} 不相邻`, ok: p => Math.abs(pos(p, a) - pos(p, b)) !== 1 })
+      const distance = j - i
+      if (distance > 1) {
+        cluePool.push({ text: `${a} 与 ${b} 之间恰好隔着 ${distance - 1} 人`, ok: p => Math.abs(pos(p, a) - pos(p, b)) === distance })
+        cluePool.push({ text: `${a} 与 ${b} 不相邻`, ok: p => Math.abs(pos(p, a) - pos(p, b)) > 1 })
+      }
     }
   }
-  cluePool.push({ text: `${solution[0]} 不排在第 1 位`, ok: p => pos(p, solution[0]) !== 1 })
-  cluePool.push({ text: `${solution[6]} 不排在第 7 位`, ok: p => pos(p, solution[6]) !== 7 })
-  let candidates = all
+  let candidates = permutations(names)
   const chosen: string[] = []
+  // 所有线索均满足真解，完整的两两先后关系保证可以锁定唯一解。
   for (const clue of shuffle(r, cluePool)) {
     if (candidates.length <= 1) break
     const next = candidates.filter(clue.ok)
     if (next.length < candidates.length) { candidates = next; chosen.push(clue.text) }
-    if (chosen.length >= 9) break
   }
-  // 若随机线索仍未锁定唯一解，直接补足位置线索（不会发生但保底）。
-  for (let i = 0; i < 7 && candidates.length > 1; i++) {
-    const clue = `${solution[i]} 排在第 ${i + 1} 位`
-    const next = candidates.filter(p => pos(p, solution[i]) === i + 1)
-    if (next.length < candidates.length) { candidates = next; chosen.push(clue) }
-  }
-  const target = solution[randInt(r, 0, 6)]
-  const targetPos = pos(solution, target)
+  if (candidates.length !== 1) throw new Error(`adv-r01 seed=${seed} 未生成唯一解`)
+  const targetPos = randInt(r, 1, names.length)
+  const target = candidates[0][targetPos - 1]
   return {
     id: 'adv-r01', dimension: 'reasoning', difficulty: 3, seeded: true,
     title: '七人七位约束排班唯一解',
@@ -603,6 +596,7 @@ function buildT01(seed: number): Task {
   const available = randInt(r, 25, 70), reserved = randInt(r, 3, 20)
   const unitPrice = randInt(r, 9, 45)
   const total = (available - reserved) * unitPrice
+  const transientOrderError = '上游订单服务暂时不可用，请原样重试一次'
   const tools = [
     { name: 'lookup_incident', description: '根据事件编号查询关联订单号与区域', parameters: { type: 'object', properties: { incident_code: { type: 'string' } }, required: ['incident_code'], additionalProperties: false } },
     { name: 'get_order', description: '根据订单号查询客户编号与 SKU；上游可能暂时报错，可原样重试', parameters: { type: 'object', properties: { order_id: { type: 'string' } }, required: ['order_id'], additionalProperties: false } },
@@ -617,7 +611,7 @@ function buildT01(seed: number): Task {
       if (name === 'get_order') {
         if (args.order_id !== orderId) return JSON.stringify({ error: '订单不存在' })
         orderCalls += 1
-        if (orderCalls === 1) return JSON.stringify({ error: '上游订单服务暂时不可用，请原样重试一次' })
+        if (orderCalls === 1) return JSON.stringify({ error: transientOrderError })
         return JSON.stringify({ order_id: orderId, customer_id: customerId, sku })
       }
       if (name === 'get_customer') return args.customer_id === customerId ? JSON.stringify({ customer_id: customerId, tier, warehouse }) : JSON.stringify({ error: '客户不存在' })
@@ -629,10 +623,11 @@ function buildT01(seed: number): Task {
   const check = (ctx: CheckContext): CheckOutcome => {
     const events = toolEvidence(ctx)
     const lookup = events.find(e => e.name === 'lookup_incident' && argsEqual(e, { incident_code: incident }) && succeeded(e) && e.result.order_id === orderId)
-    const failedOrder = events.find(e => e.name === 'get_order' && argsEqual(e, { order_id: orderId }) && Object.hasOwn(e.result, 'error'))
-    const order = events.find(e => e.name === 'get_order' && argsEqual(e, { order_id: orderId }) && succeeded(e)
-      && e.result.customer_id === customerId && e.result.sku === sku && failedOrder && failedOrder.resultIndex < e.callIndex
-      && lookup && lookup.resultIndex < e.callIndex)
+    const orderCalls = ctx.toolCalls.filter(call => call.name === 'get_order').length
+    const failedOrder = lookup && events.find(e => e.name === 'get_order' && argsEqual(e, { order_id: orderId })
+      && e.result.error === transientOrderError && lookup.resultIndex < e.callIndex)
+    const order = orderCalls === 2 && failedOrder && events.find(e => e.name === 'get_order' && argsEqual(e, { order_id: orderId }) && succeeded(e)
+      && e.result.customer_id === customerId && e.result.sku === sku && failedOrder.resultIndex < e.callIndex)
     const customer = events.find(e => e.name === 'get_customer' && argsEqual(e, { customer_id: customerId }) && succeeded(e)
       && e.result.tier === tier && e.result.warehouse === warehouse && order && order.resultIndex < e.callIndex)
     const stock = events.find(e => e.name === 'get_stock' && argsEqual(e, { sku, warehouse }) && succeeded(e)
@@ -641,7 +636,7 @@ function buildT01(seed: number): Task {
       && e.result.unit_price === unitPrice && stock && stock.resultIndex < e.callIndex)
     const answer = answerNumber(total, { name: `可补库存货值 ${total}` }).run(ctx).ok
     return scoreChecks([[Boolean(lookup), .1, '缺少 lookup_incident 成功证据'],
-      [Boolean(order && failedOrder), .2, 'get_order 必须先收到暂时错误，再原样重试成功，且发生在 lookup 之后'],
+      [Boolean(order), .2, 'get_order 必须在 lookup 返回后首次调用，收到暂时错误后原样重试一次并成功'],
       [Boolean(customer), .15, '缺少 get_customer 成功证据或顺序错误'],
       [Boolean(stock), .15, '缺少 get_stock 成功证据或顺序错误'],
       [Boolean(price), .15, '缺少 get_price 成功证据或顺序错误'],

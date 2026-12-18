@@ -124,7 +124,15 @@ function taskPromptText(task: EvalTask): string {
   return JSON.stringify({ prompt: task.prompt, system: task.system, messages: task.messages, tools: task.tools }) ?? ''
 }
 
-function defaultOutputCeiling(provider: ModelConfig['provider']): number {
+function modelOutputCeiling(model: ModelConfig): number {
+  const { provider, params } = model
+  let configured: unknown
+  switch (provider) {
+    case 'anthropic': configured = params?.max_tokens; break
+    case 'openai': configured = params?.max_completion_tokens ?? params?.max_tokens; break
+    case 'ollama': configured = (params?.options as Record<string, unknown> | undefined)?.num_predict; break
+  }
+  if (typeof configured === 'number' && Number.isSafeInteger(configured) && configured > 0) return configured
   return provider === 'anthropic' || provider === 'ollama' ? 2048 : 4096
 }
 
@@ -132,11 +140,11 @@ function defaultOutputCeiling(provider: ModelConfig['provider']): number {
 export function estimateRunCost(config: RunConfig, tasks: EvalTask[]) {
   const repeat = Math.max(1, Math.floor(config.repeat ?? 1))
   const promptTokensPerSample = tasks.reduce((sum, task) => sum + estimateTokens(taskPromptText(task)), 0)
-  const typicalOutput = Math.min(config.maxTokens ?? 1024, 1024)
   const models = config.models.map(model => {
+    const maxOutputTokens = config.maxTokens ?? modelOutputCeiling(model)
+    const typicalOutput = Math.min(maxOutputTokens, 1024)
     const promptTokens = promptTokensPerSample * repeat
     const completionTokens = tasks.length * repeat * typicalOutput
-    const maxOutputTokens = config.maxTokens ?? defaultOutputCeiling(model.provider)
     const upperCompletion = tasks.length * repeat * maxOutputTokens
     return {
       modelId: model.id,
@@ -153,7 +161,7 @@ export function estimateRunCost(config: RunConfig, tasks: EvalTask[]) {
   const currencies = [...new Set(models.map(m => m.currency).filter((c): c is string => Boolean(c)))]
   const priced = models.length > 0 && models.every(m => m.estimatedCost !== null && m.upperBoundCost !== null) && currencies.length === 1
   return {
-    note: `按题面字符数、每样本典型输出 ${typicalOutput} tokens 与配置单价粗估；上限按输出令牌上限计算。不含工具多轮、失败重试与缓存优惠。`,
+    note: '按题面字符数和配置单价粗估，典型输出按每样本最多 1024 tokens 计算。输出上限优先采用运行配置，其次采用模型配置，缺省时使用估算值。不含工具多轮、失败重试与缓存优惠。',
     priced,
     currency: priced ? currencies[0]! : null,
     totalEstimatedCost: priced ? models.reduce((s, m) => s + m.estimatedCost!, 0) : null,
