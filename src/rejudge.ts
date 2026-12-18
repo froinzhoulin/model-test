@@ -1,4 +1,4 @@
-import { classifyFailure } from './failures.ts'
+import { classifyFailure, completedAttempts } from './failures.ts'
 /**
  * 重判：用当前判定器给已有运行结果重新打分。
  *
@@ -9,7 +9,8 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { ChatMessage, ToolCall } from './providers/types.ts'
 import { GRADER_VERSION, taskInputHash } from './provenance.ts'
-import { buildTasks, selectTasks, DEFAULT_SEED } from './tasks/index.ts'
+import { buildTasks, DEFAULT_SEED } from './tasks/index.ts'
+import { selectTasksForProfile, type StoredTaskSet } from './taskSets.ts'
 import type { CheckContext, Task } from './tasks/types.ts'
 import type { AttemptResult, RunReport, TaskResult, TranscriptEntry } from './types.ts'
 
@@ -104,7 +105,7 @@ export async function readRawResults(runDir: string): Promise<TaskResult[]> {
 }
 
 /** 用当前判定器重判一次运行。 */
-export async function rejudgeRun(runDir: string): Promise<RejudgeOutcome> {
+export async function rejudgeRun(runDir: string, customTaskSets: StoredTaskSet[] = []): Promise<RejudgeOutcome> {
   const raw = await readRawResults(runDir)
   let saved: RunReport | undefined
   let seed = DEFAULT_SEED
@@ -116,7 +117,7 @@ export async function rejudgeRun(runDir: string): Promise<RejudgeOutcome> {
     // 旧运行可能只保留 raw.jsonl；其它读取或解析错误不能静默使用错误的题集。
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
-  const taskMap = new Map((saved ? selectTasks({seed,seeds:saved.config.seeds,profile:saved.config.profile}) : buildTasks(seed)).map((t) => [t.id, t]))
+  const taskMap = new Map((saved ? selectTasksForProfile({seed,seeds:saved.config.seeds,profile:saved.config.profile}, customTaskSets) : buildTasks(seed)).map((t) => [t.id, t]))
 
   const rows: RejudgeRow[] = []
   const skipped: RejudgeOutcome['skipped'] = []
@@ -151,13 +152,21 @@ export async function rejudgeRun(runDir: string): Promise<RejudgeOutcome> {
         judged.push({ ...attempt, score: 0, passed: false, detail: `判定器异常：${(err as Error).message}` })
       }
     }
-    const okCount = judged.filter((a) => a.passed).length
-    const newScore = judged.reduce((sum, a) => sum + a.score, 0) / judged.length
-    const newPassed = okCount === judged.length
-    const detail = r.attempts?.length
-      ? (newPassed ? `${judged.length} 次采样全部通过`
-        : `${judged.length} 次采样通过 ${okCount} 次；失败原因：${judged.filter((a) => !a.passed).map((a) => a.detail.slice(0, 60)).join(' | ')}`)
-      : judged[0].detail
+    const savedAttempts = completedAttempts({ ...r, attempts: judged })
+    if (!savedAttempts.length) {
+      skipped.push({ taskId: r.taskId, modelId: r.modelId, reason: '尚无已完成样本' })
+      continue
+    }
+    const okCount = savedAttempts.filter((a) => a.passed).length
+    const newScore = savedAttempts.reduce((sum, a) => sum + a.score, 0) / savedAttempts.length
+    const planned = r.plannedSamples ?? judged.length
+    const newPassed = okCount === planned
+    const detail = savedAttempts.length < planned
+      ? `已完成 ${savedAttempts.length}/${planned} 次采样，已通过 ${okCount} 次；仍有样本待续跑`
+      : r.attempts?.length
+        ? (newPassed ? `${judged.length} 次采样全部通过`
+          : `${judged.length} 次采样通过 ${okCount} 次；失败原因：${judged.filter((a) => !a.passed).map((a) => a.detail.slice(0, 60)).join(' | ')}`)
+        : judged[0].detail
 
     rows.push({
       taskId: r.taskId,
@@ -197,18 +206,19 @@ export function applyRejudge(report: RunReport, outcome: RejudgeOutcome): RunRep
   const results = report.results.map((r) => {
     const hit = byKey.get(`${r.modelId}::${r.taskId}`)
     if (!hit) return r
+    const saved = completedAttempts({ ...r, attempts: hit.attempts })
     return {
       ...r, score: hit.newScore, passed: hit.newPassed, detail: hit.detail,
       ...(hit.attempts ? {
         attempts: hit.attempts,
-        passRate: hit.attempts.filter((a) => a.passed).length / hit.attempts.length,
-        passAtK: hit.attempts.some((a) => a.passed),
+        passRate: saved.length ? saved.filter((a) => a.passed).length / saved.length : undefined,
+        passAtK: saved.some((a) => a.passed),
       } : {}),
     }
   })
 
   const models = report.models.map((m) => {
-    const mine = results.filter((r) => r.modelId === m.modelId)
+    const mine = results.filter((r) => r.modelId === m.modelId && completedAttempts(r).length)
     const byDimension: Record<string, { score: number; passed: number; total: number }> = {}
     for (const dim of Object.keys(m.byDimension)) {
       const subset = mine.filter((r) => r.dimension === dim)

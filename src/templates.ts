@@ -114,6 +114,8 @@ node src/cli.ts tasks --json                # 机器可读
 node src/cli.ts doctor                      # 环境自检
 node src/cli.ts run -c config/models.json -d reasoning,coding
 node src/cli.ts run -c config/models.json --models gpt-4o-mini,claude-sonnet
+node src/cli.ts run -c config/models.json --profile business
+node src/cli.ts resume --input reports/<runId> -c config/models.json --retry failed
 node src/cli.ts report --input reports/<runId>/results.json   # 重新生成 HTML
 \`\`\`
 
@@ -133,6 +135,6 @@ src/
 ## 说明
 
 - 报告的 HTML 完全自包含（无 CDN、无外链字体），可直接邮件发给别人；
-- 所有调用与结果都落在 \`reports/<runId>/\` 下的 \`results.json\` 与 \`raw.jsonl\`；
+- 所有调用与结果都落在 \`reports/<runId>/\`；逐样本断点、费用账本、最终结果与日志分别保存在该目录；
 - 温度默认 0，多次运行结果应稳定；题目文档由固定种子生成，可复现。
 `

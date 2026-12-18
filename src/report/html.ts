@@ -1,13 +1,18 @@
+import { readFileSync } from 'node:fs'
 import type { Dimension, ModelReport, RunReport, TaskResult } from '../types.ts'
 import { DIMENSION_LABELS } from '../types.ts'
 import { REPORT_CSS } from './styles.ts'
 import { DIAGNOSIS_CSS, DIAGNOSIS_JS } from './diagnosis.ts'
 import { renderAnalysis } from './analysis.ts'
-import { analyzeReport } from '../analysis.ts'
+import { analyzeReport, attemptsOf } from '../analysis.ts'
 
 /* ------------------------------------------------------------------ */
-/* 基础工具                                                            */
+/* 基础工具                                                             */
 /* ------------------------------------------------------------------ */
+
+// 同一份主题用于控制台和下载后的离线报告。
+const REPORT_THEME = ['theme.css', 'report.css'].map(name =>
+  readFileSync(new URL('../../web/' + name, import.meta.url), 'utf8')).join('\n')
 
 export function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -27,7 +32,7 @@ export function scoreColor(score: number): string {
   return RAMP[i]
 }
 
-const MODEL_COLORS = ['#0E3A5C', '#B4551E', '#17795E', '#6B4FA8', '#A32E52', '#38626E']
+const MODEL_COLORS = ['var(--accent)', 'var(--series-2)', 'var(--series-3)', '#d97706', '#d946ef', '#64748b']
 
 function modelColor(index: number): string {
   return MODEL_COLORS[index % MODEL_COLORS.length]
@@ -159,16 +164,16 @@ function radarSvg(models: ModelReport[], dims: Dimension[], reference?: ModelRep
 /* 顶部导航                                                            */
 /* ------------------------------------------------------------------ */
 
-function renderTopbar(report: RunReport, models: ModelReport[], dims: Dimension[]): string {
+function renderTopbar(report: RunReport, models: ModelReport[]): string {
   const nav = [
-    `<a href="#view-overview" data-nav="view-overview" aria-current="true">全部模型</a>`,
+    `<a href="#view-overview" data-nav="view-overview" aria-current="true">${models.length > 1 ? '模型对比' : '测试概览'}</a>`,
     ...models.map((m) => `<a href="#${viewId(m.modelId)}" data-nav="${viewId(m.modelId)}">${escapeHtml(m.label)}</a>`),
   ].join('')
 
   return [
     `<div class="topbar"><div class="inner">`,
-    `<h1 class="brandsm">模型能力评测台</h1>`,
-    `<nav class="modelnav" aria-label="模型报告切换">${nav}</nav>`,
+    `<h1 class="brandsm">测试报告</h1>`,
+    `<nav class="modelnav" aria-label="查看对比或模型详情">${nav}</nav>`,
     `<span class="topmeta">${escapeHtml(report.runId)} · ${escapeHtml(formatDate(report.startedAt))}</span>`,
     `</div></div>`,
   ].join('')
@@ -234,7 +239,7 @@ function renderMatrix(models: ModelReport[], report: RunReport, dims: Dimension[
       return `<span class="sw" style="background:${c}" title="${label}%"></span>`
     }),
     `<span>0 → 100%</span>`,
-    `<span class="sep">斜纹 = 未满分；— = 未测。点击单元格看详情，点模型名进入专属报告。</span>`,
+    `<span class="sep">斜纹 = 未满分；— = 未测。点击单元格看详情，点模型名查看作答详情。</span>`,
     `</div>`,
   ].join('')
 
@@ -265,56 +270,38 @@ function strongestWeakest(m: ModelReport, dims: Dimension[]): { best?: [Dimensio
   return { best: [sorted[0][0], sorted[0][1]], worst: [sorted[sorted.length - 1][0], sorted[sorted.length - 1][1]] }
 }
 
-function renderRank(models: ModelReport[], dims: Dimension[]): string {
-  if (!models.length) return ''
-
-  const header = [
-    `<tr>`,
-    `<th class="rk">#</th>`,
-    `<th>模型</th>`,
-    `<th class="num">总分</th>`,
-    `<th class="num">通过</th>`,
-    ...dims.map((d) => `<th class="num">${escapeHtml(DIMENSION_LABELS[d])}</th>`),
-    `<th class="num">令牌</th>`,
-    `<th class="num">耗时</th>`,
-    `</tr>`,
-  ].join('')
-
-  const rows = models
-    .map((m, i) => {
-      const { best, worst } = strongestWeakest(m, dims)
-      const dimCells = dims
-        .map((d) => {
-          const s = m.byDimension[d]
-          if (!s) return `<td class="num" style="color:var(--ink-3)">—</td>`
-          return `<td><div class="barcell"><span class="bar" style="--c: var(--d-${d})"><i style="width:${(s.score * 100).toFixed(1)}%"></i></span><span class="pct">${pct0(s.score)}</span></div></td>`
-        })
-        .join('')
-      const profile = best
-        ? `<span class="msub">最强 ${escapeHtml(DIMENSION_LABELS[best[0]])} ${pct0(best[1])}${
-            worst ? ` · 最弱 ${escapeHtml(DIMENSION_LABELS[worst[0]])} ${pct0(worst[1])}` : ''
-          }${m.errorCount ? ` · ${m.errorCount} 次调用失败` : ''}</span>`
-        : ''
-      return [
-        `<tr>`,
-        `<td class="rk">${i + 1}</td>`,
-        `<td><a class="mname" href="#${viewId(m.modelId)}">${escapeHtml(m.label)}</a><span class="msub mono">${escapeHtml(m.provider)} · ${escapeHtml(m.model)}</span>${profile}</td>`,
-        `<td class="num"><span class="bigscore">${pct(m.score).replace('%', '')}<small>%</small></span></td>`,
-        `<td class="num">${m.passed}<span style="color:var(--ink-3)">/${m.total}</span></td>`,
-        dimCells,
-        `<td class="num">${escapeHtml(formatTokens(m.totalTokens))}</td>`,
-        `<td class="num">${escapeHtml(formatDuration(m.totalLatencyMs))}</td>`,
-        `</tr>`,
-      ].join('')
-    })
-    .join('')
-
-  return [
-    `<section id="rank">`,
-    `<div class="sec-head"><h2>综合排行</h2></div>`,
-    `<div class="matrix-scroll"><table class="rank"><thead>${header}</thead><tbody>${rows}</tbody></table></div>`,
-    `</section>`,
-  ].join('')
+function renderRank(models: ModelReport[], report: RunReport): string {
+  const multi = models.length > 1
+  const planned = report.config.plannedTaskIds?.length ?? report.tasks.length
+  const repeat = report.config.repeat ?? 1
+  const counts = new Map<string, number>()
+  for (const row of report.results) {
+    counts.set(row.modelId, (counts.get(row.modelId) ?? 0) + attemptsOf(row).length)
+  }
+  const complete = planned > 0 && models.every(m => counts.get(m.modelId) === planned * repeat)
+  const top = models[0].score
+  const mock = models.some(m => m.provider === 'mock')
+  const rows = models.map((model, index) => {
+    const attempts = counts.get(model.modelId) ?? 0
+    const gap = (top - model.score) * 100
+    const comparison = !multi || !complete ? '' : gap < 1e-8
+      ? models.filter(m => Math.abs(m.score - top) < 1e-10).length > 1 ? '并列最高' : '最高分'
+      : `低 ${gap < 0.05 ? '不到 0.1' : gap.toFixed(1)} 分`
+    return `<a class="score-row" href="#${viewId(model.modelId)}" style="--series:${modelColor(index)}">
+      <span class="score-name"><i></i><b>${escapeHtml(model.label)}</b></span>
+      <span class="score-track"><i style="width:${attempts ? pct(model.score) : '0%'}"></i></span>
+      <strong>${attempts ? pct(model.score) : '未测'}</strong>
+      <span class="score-gap">${comparison}</span>
+      <span class="score-passed">${model.passed} / ${planned} 题通过</span>
+      <span class="score-more" aria-hidden="true">›</span></a>`
+  }).join('')
+  return `<section id="rank">
+    <div class="score-heading"><div><h2>${multi ? '模型对比' : '本次得分'}</h2>
+      <p>${models.length} 个模型 · ${planned} 道题 · 每题 ${repeat} 次${!complete ? ' · 尚未全部完成，仅展示已完成的结果' : ''}</p></div>
+      ${mock ? '<span class="simulated">模拟数据 · 仅供演示</span>' : ''}</div>
+    ${rows}
+    <p class="score-caption">点击模型查看每道题的回答。${multi && complete ? '分差按最高平均分计算。' : ''}${repeat > 1 ? '每次回答都通过，才计为该题通过。' : ''}</p>
+  </section>`
 }
 
 /* ------------------------------------------------------------------ */
@@ -322,9 +309,8 @@ function renderRank(models: ModelReport[], dims: Dimension[]): string {
 /* ------------------------------------------------------------------ */
 
 function renderComparison(models: ModelReport[], report: RunReport, dims: Dimension[]): string {
-  if (models.length === 0) return ''
+  if (!dims.length) return ''
   const radar = radarSvg(models, dims)
-  if (!radar) return ''
 
   const legend = models
     .slice(0, 6)
@@ -343,15 +329,15 @@ function renderComparison(models: ModelReport[], report: RunReport, dims: Dimens
         })
         .join('')
       const best = models.reduce((acc, m) => Math.max(acc, m.byDimension[d]?.score ?? 0), 0)
-      return `<div class="dimblock"><div class="dimtitle"><span style="color:var(--d-${d})">${escapeHtml(DIMENSION_LABELS[d])}</span><span>最高 ${pct0(best)}</span></div>${rows}</div>`
+      return `<div class="dimblock"><div class="dimtitle"><span style="color:var(--d-${d})">${escapeHtml(DIMENSION_LABELS[d])}</span>${models.length > 1 ? `<span>最高 ${pct0(best)}</span>` : ''}</div>${rows}</div>`
     })
     .join('')
 
   return [
     `<section id="charts">`,
-    `<div class="sec-head"><h2>横向对比</h2></div>`,
-    `<div class="chartrow">`,
-    `<div class="card"><h3>五维雷达（同一坐标系）</h3>${radar}<ul class="legendlist">${legend}</ul></div>`,
+    `<div class="sec-head"><h2>${models.length > 1 ? '各项能力对比' : '各项能力得分'}</h2></div>`,
+    `<div class="chartrow${radar ? '' : ' bars-only'}">`,
+    radar ? `<div class="card"><h3>能力雷达图${models.length > 6 ? '（前 6 个模型）' : ''}</h3>${radar}<ul class="legendlist">${legend}</ul></div>` : '',
     `<div class="card"><h3>各维度得分</h3><div class="dimcompare">${blocks}</div></div>`,
     `</div>`,
     `</section>`,
@@ -521,7 +507,7 @@ function renderModelView(
       const best = allModels.reduce((acc, m) => Math.max(acc, m.byDimension[d]?.score ?? 0), 0)
       const diff = s.score - best
       const diffCls = Math.abs(diff) < 0.005 ? 'delta-zero' : diff > 0 ? 'delta-pos' : 'delta-neg'
-      const diffText = Math.abs(diff) < 0.005 ? '本场最佳' : `${diff > 0 ? '+' : ''}${Math.round(diff * 100)}pt`
+      const diffText = allModels.length === 1 ? '—' : Math.abs(diff) < 0.005 ? '本场最佳' : `${diff > 0 ? '+' : ''}${Math.round(diff * 100)}pt`
       return [
         `<div class="dimrow">`,
         `<span class="nm" style="color:var(--d-${d})">${escapeHtml(DIMENSION_LABELS[d])}</span>`,
@@ -575,9 +561,9 @@ function renderModelView(
     `<div class="view" id="${viewId(model.modelId)}"${opts.hidden ? ' hidden' : ''}>`,
     `<header class="modelhero">`,
     `<div class="mh-main">`,
-    opts.showNav ? `<a class="backlink" href="#view-overview">← 返回全部模型</a>` : '',
+    opts.showNav ? `<a class="backlink" href="#view-overview">← 返回概览</a>` : '',
     `<h2 class="mh-name">${escapeHtml(model.label)}</h2>`,
-    `<p class="mh-sub">${escapeHtml(model.provider)} · ${escapeHtml(model.model)} · 排名 ${rank} / ${allModels.length}</p>`,
+    `<p class="mh-sub">${escapeHtml(model.provider)} · ${escapeHtml(model.model)}${allModels.length > 1 ? ` · 排名 ${rank} / ${allModels.length}` : ''}</p>`,
     `<div class="mh-meta">`,
     `<span><b>${model.passed}</b> / ${model.total} 通过</span>`,
     `<span>令牌 <b>${escapeHtml(formatTokens(model.totalTokens))}</b></span>`,
@@ -589,7 +575,7 @@ function renderModelView(
     `<div class="mh-right">`,
     `<div class="mh-score">${pct(model.score).replace('%', '')}<small>%</small></div>`,
     `<div class="mh-delta ${delta >= 0 ? 'delta-pos' : 'delta-neg'}">${
-      rank === 1 ? '本场最高' : `较最高 ${delta > 0 ? '+' : ''}${(delta * 100).toFixed(1)}pt`
+      allModels.length === 1 ? '平均得分' : Math.abs(delta) < 1e-10 ? '本场最高' : `较最高 ${delta > 0 ? '+' : ''}${(delta * 100).toFixed(1)}pt`
     }</div>`,
     `</div>`,
     `</header>`,
@@ -632,11 +618,12 @@ function renderModelView(
 function renderOverview(report: RunReport, models: ModelReport[], dims: Dimension[], hidden: boolean): string {
   return [
     `<div class="view" id="view-overview"${hidden ? ' hidden' : ''}>`,
-    renderAnalysis(report),
-    renderMatrix(models, report, dims),
-    renderDiscrimination(report, models),
-    renderRank(models, dims),
+    renderRank(models, report),
     renderComparison(models, report, dims),
+    renderMatrix(models, report, dims),
+    models.length > 1 ? renderDiscrimination(report, models) : '',
+    renderAnalysis(report),
+    '<section id="calibration-summary" class="calibration-summary"></section>',
     `</div>`,
   ].join('')
 }
@@ -651,6 +638,15 @@ const REPORT_JS = `
   if (!dataEl) return;
   var DATA;
   try { DATA = JSON.parse(dataEl.textContent); } catch (e) { return; }
+
+  try {
+    var root = document.documentElement;
+    var theme = localStorage.getItem('model-test-theme');
+    var accent = localStorage.getItem('model-test-accent');
+    if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
+    if (['indigo', 'emerald', 'violet'].includes(accent)) root.dataset.accent = accent;
+    if (window.parent !== window) root.dataset.embedded = 'true';
+  } catch (_) { /* 单文件离线查看可能禁用存储。 */ }
 
   var byKey = {};
   DATA.results.forEach(function (r) { byKey[r.modelId + '::' + r.taskId] = r; });
@@ -729,7 +725,7 @@ const REPORT_JS = `
           var calls = (entry.toolCalls || []).map(function (c) { return c.name + '(' + JSON.stringify(c.arguments) + ')'; }).join(', ');
           return '<div class="field"><span class="lbl">' + esc(entry.role + (entry.toolName ? ' / ' + entry.toolName : '')) + '</span><div class="pre">' + esc((entry.reasoningContent ? '[接口返回的推理说明]\\n' + entry.reasoningContent + '\\n\\n[模型输出]\\n' : '') + (entry.content || '') + (calls ? '\\n' + calls : '')) + '</div></div>';
         }).join('');
-        return '<details class="methodology"><summary>第 ' + (i + 1) + ' 次 · ' + pct(a.score) + ' · ' + (a.error ? '调用失败' : a.passed ? '通过' : '未通过') + '</summary><p>' + esc(a.error || a.detail) + '</p>' +
+        return '<details class="methodology"><summary>第 ' + esc(a.sampleNumber || i + 1) + ' 次 · ' + pct(a.score) + ' · ' + (a.incomplete ? '已中止' : a.error ? '调用失败' : a.passed ? '通过' : '未通过') + '</summary><p>' + esc(a.error || a.detail) + '</p>' +
           (a.expected ? '<p>期望：' + esc(a.expected) + '</p>' : '') + (transcript || '<div class="pre">' + esc(a.actual || '未记录输出') + '</div>') + '</details>';
       }).join(''));
     }
@@ -749,7 +745,7 @@ const REPORT_JS = `
     if (x) x.focus();
   }
 
-  /* ---- 视图路由：不同模型不同报告 ---- */
+  /* ---- 视图路由：同一份报告切换不同模型 ---- */
   var views = Array.prototype.slice.call(document.querySelectorAll('.view'));
 
   function targetView() {
@@ -850,7 +846,7 @@ const REPORT_JS = `
 /* ------------------------------------------------------------------ */
 
 export interface RenderOptions {
-  /** 只渲染这一个模型（用于 --split 导出单模型报告）。 */
+  /** 供直接调用渲染器时筛选内容，测试流程始终生成完整报告。 */
   singleModelId?: string
 }
 
@@ -858,7 +854,7 @@ export function renderReport(report: RunReport, options: RenderOptions = {}): st
   const stopNotice = report.stopReason ? `<div class="empty" role="alert">${escapeHtml(report.stopReason)}</div>` : ''
   const dims = presentDimensions(report)
   const allModels = sortedByScore(report.models)
-  const calls = report.results.reduce((n, r) => n + (r.attempts?.length ?? 1), 0)
+  const calls = report.results.reduce((n, r) => n + attemptsOf(r).length, 0)
 
   // ---- 单模型报告 ----
   if (options.singleModelId) {
@@ -896,6 +892,7 @@ export function renderReport(report: RunReport, options: RenderOptions = {}): st
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(model.label)} · 模型能力评测台</title>
 <style>${REPORT_CSS}${DIAGNOSIS_CSS}</style>
+<style data-report-theme>${REPORT_THEME}</style>
 </head>
 <body>
 ${body}
@@ -932,11 +929,12 @@ ${body}
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>模型能力评测台 · ${escapeHtml(report.runId)}</title>
+<title>测试报告 · ${escapeHtml(report.runId)} · 模型测试系统</title>
 <style>${REPORT_CSS}${DIAGNOSIS_CSS}</style>
+<style data-report-theme>${REPORT_THEME}</style>
 </head>
 <body>
-${renderTopbar(report, models, dims)}
+${renderTopbar(report, models)}
 ${body}
 <script id="report-data" type="application/json">${json}</script>
 <script>${REPORT_JS}</script>

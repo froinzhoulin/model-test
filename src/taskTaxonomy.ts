@@ -1,7 +1,7 @@
 import type { Dimension } from './types.ts'
 
 export interface SubAbility { id: string; label: string; dimension: Dimension }
-export const TAXONOMY_VERSION = '2026.11-v2'
+export const TAXONOMY_VERSION = '2026.12-v3'
 export const SUB_ABILITIES: SubAbility[] = [
   { id: 'math', label: '数学推理', dimension: 'reasoning' },
   { id: 'logic', label: '逻辑与规划', dimension: 'reasoning' },
@@ -18,6 +18,11 @@ export const SUB_ABILITIES: SubAbility[] = [
 ]
 
 const TASK_SUB_ABILITIES: Record<string, string> = {
+  'biz-r01': 'math', 'biz-r02': 'math',
+  'biz-i01': 'structured', 'biz-i02': 'structured',
+  'biz-c01': 'implementation', 'biz-c02': 'implementation',
+  'biz-x01': 'state', 'biz-x02': 'aggregation',
+  'biz-t01': 'tool_dependency', 'biz-t02': 'recovery',
   'rsn-001': 'math', 'rsn-002': 'logic', 'rsn-003': 'logic', 'rsn-004': 'math',
   'rsn-005': 'math', 'rsn-006': 'math', 'rsn-007': 'math', 'rsn-008': 'math',
   'hrd-r01': 'logic', 'hrd-r02': 'logic', 'hrd-r03': 'math', 'hrd-r04': 'math',

@@ -7,6 +7,8 @@
 export type ProviderKind = 'openai' | 'anthropic' | 'ollama' | 'mock'
 
 export type Dimension = 'reasoning' | 'instruction' | 'coding' | 'context' | 'tools'
+export type BuiltinProfile = 'full' | 'quick' | 'challenge' | 'holdout' | 'project' | 'business'
+export type RunProfile = BuiltinProfile | `custom:${string}`
 
 export const DIMENSIONS: Dimension[] = ['reasoning', 'instruction', 'coding', 'context', 'tools']
 
@@ -55,7 +57,7 @@ export interface ModelConfig {
 
 /** 一次评测运行的配置。 */
 export interface RunConfig {
-  profile?: 'full' | 'quick' | 'challenge' | 'holdout' | 'project'
+  profile?: RunProfile
   models: ModelConfig[]
   /** 只跑这些维度；缺省跑全部。 */
   dimensions?: Dimension[]
@@ -81,6 +83,8 @@ export interface RunConfig {
   providerConcurrency?: number
   /** 估算费用上限（按模型配置的单价计算；达到后不再发起新的采样）。 */
   maxCost?: number
+  /** 从配置文件加载的自定义题集，仅供任务选择使用，不写入报告快照。 */
+  taskSets?: import('./taskSets.ts').StoredTaskSet[]
 }
 
 /** 报告中使用的原始配置快照（已展开密钥）。 */
@@ -88,7 +92,7 @@ export interface RunConfigSnapshot {
   maxRetries?: number
   taxonomyVersion?: string
   runtime?: { node: string; jsSandbox: string; pythonImageId?: string | null; python?: import('./checkers/python-wasi.ts').PythonRuntimeInfo | null }
-  profile?: 'full' | 'quick' | 'challenge' | 'holdout' | 'project'
+  profile?: RunProfile
   plannedTaskIds?: string[]
   benchmarkVersion?: string
   graderVersion?: string
@@ -190,6 +194,10 @@ export interface TimingEvent {
 
 /** 单次采样的结果（repeat > 1 时一个任务会有多条）。 */
 export interface AttemptResult {
+  /** 从 1 开始的计划序号，定向续跑可能留下空缺。 */
+  sampleNumber?: number
+  /** 仅保留中止证据，统计时跳过。 */
+  incomplete?: boolean
   trace?: TimingEvent[]
   passed: boolean
   score: number
@@ -220,6 +228,10 @@ export interface TaskResult {
   passRate?: number
   /** 至少有一次通过（pass@n）。 */
   passAtK?: boolean
+  /** 计划采样次数；中断后续跑时用于区分“未跑完”和“已跑完全部失败”。 */
+  plannedSamples?: number
+  /** 已保存的有效采样次数。 */
+  completedSamples?: number
   /** 每一次采样的明细。 */
   attempts?: AttemptResult[]
   expected?: string
@@ -229,6 +241,19 @@ export interface TaskResult {
   failureKind?: import("./failures.ts").FailureKind
   error?: string
   transcript?: TranscriptEntry[]
+}
+
+/** 费用上限的运行期账本快照。spent 包含 confirmedCost 与 unknownChargedCost。 */
+export interface CostControlSnapshot {
+  currency: string
+  maxCost: number
+  spent: number
+  reserved: number
+  confirmedCost: number
+  unknownChargedCost: number
+  unknownUsage: number
+  blockedReservations: number
+  exceeded: boolean
 }
 
 export interface DimensionScore {
@@ -255,6 +280,8 @@ export interface ModelReport {
 /** 报告数据契约：HTML 报告与 JSON 明细共用这一份结构。 */
 export interface RunReport {
   stopReason?: string
+  /** 估算费用上限的账本；旧报告没有此字段。 */
+  costControl?: CostControlSnapshot
   runId: string
   startedAt: string
   finishedAt: string

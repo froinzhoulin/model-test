@@ -37,6 +37,8 @@ export interface ChatRequest {
   tools?: ToolSpec[]
   temperature?: number
   maxTokens?: number
+  /** 费用控制要求保留输出上限，兼容性重发也必须共用同一笔 HTTP 重试预留。 */
+  costControl?: { remainingRetries: () => number }
   stop?: string[]
   seed?: number
   /** 合并进请求体的额外字段。 */

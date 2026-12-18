@@ -1,5 +1,7 @@
-import type { AttemptResult, ModelConfig, Pricing, RunConfig, RunReport, TokenUsage } from './types.ts'
+import type { AttemptResult, CostControlSnapshot, ModelConfig, Pricing, RunConfig, RunReport, TokenUsage } from './types.ts'
 import type { Task as EvalTask } from './tasks/types.ts'
+import type { ChatRequest } from './providers/types.ts'
+import { completedAttempts } from './failures.ts'
 import { ResourceLimitError } from './resources.ts'
 
 export function validatePricing(p: unknown): Pricing | undefined {
@@ -36,7 +38,7 @@ export function costOfUsage(usage: TokenUsage | undefined, pricing: Pricing | un
 
 export function costSummary(report: RunReport, modelId: string) {
   const rows = report.results.filter(r => r.modelId === modelId)
-  const attempts: AttemptResult[] = rows.flatMap(r => r.attempts?.length ? r.attempts : [r])
+  const attempts = rows.flatMap(completedAttempts)
   const price = report.config.models.find(m => m.id === modelId)?.pricing
   const valid = (a: AttemptResult) => !a.error && a.tokens?.complete !== false && [a.tokens?.promptTokens, a.tokens?.completionTokens].every(x => typeof x === 'number' && Number.isFinite(x) && x >= 0)
   const known = attempts.filter(valid)
@@ -83,24 +85,139 @@ export function resolveCostBudget(config: Pick<RunConfig, 'models' | 'maxCost'>)
 
 export class CostBudgetError extends ResourceLimitError {}
 
-/** 运行期累计估算费用；达到上限后由 runner 停止发起新的采样。 */
-export function createCostTracker(budget: CostBudget) {
-  let spent = 0
-  let unknownUsage = 0
-  let exceeded = false
-  const stopMessage = () => `费用预算达到上限（${budget.currency} ${budget.maxCost}），已停止发起新的采样`
+export interface CostReservation {
+  readonly amount: number
+  readonly active: boolean
+  /** 用量已知时按实际费用结算并退回未用预留；用量缺失时保守地记满整笔预留。 */
+  settle(usage: TokenUsage | undefined, pricing?: Pricing, unknownAttempts?: number): number | null
+  /** 确定请求未产生计费时释放整笔预留。 */
+  release(): void
+  /** 请求已提交但结果可能计费且用量不可得时，按整笔预留保守记账。 */
+  unknown(attempts?: number): void
+}
+
+export interface RequestCostEstimate {
+  promptTokens: number
+  /** 单次请求所有候选的输出令牌上限合计。 */
+  maxCompletionTokens: number
+  maxAttempts: number
+  amount: number
+}
+
+const MONEY_EPSILON = 1e-12
+
+/**
+ * 运行期费用账本。
+ *
+ * 每次真实模型调用之前先按“完整输入 + 最大输出 + 配置的 HTTP 重试次数”预留；
+ * 只有在已用、在途预留与新预留之和不超过上限时才允许发起请求，因此并发调用也不能
+ * 同时穿透同一个上限。返回用量后再用实际费用结算并退回差额。
+ */
+export function createCostTracker(budget: CostBudget, initial?: CostControlSnapshot | null) {
+  if (initial && initial.currency !== budget.currency) {
+    throw Error(`费用账本币种不一致：${initial.currency} / ${budget.currency}`)
+  }
+  const restoredReserved = initial?.reserved ?? 0
+  let confirmedCost = initial?.confirmedCost ?? 0
+  let unknownChargedCost = initial?.unknownChargedCost ?? 0
+  let unknownUsage = initial?.unknownUsage ?? 0
+  let blockedReservations = initial?.blockedReservations ?? 0
+  let reserved = 0
+  let spent = confirmedCost + unknownChargedCost + restoredReserved
+  // exceeded 是根据当前上限计算出的派生状态；续跑调高上限后应重新获得可用额度。
+  let exceeded = spent >= budget.maxCost - MONEY_EPSILON
+  if (restoredReserved > 0) {
+    // 上次进程在请求在途时退出；无法知道供应商是否已计费，按预留上限保守计入。
+    unknownChargedCost += restoredReserved
+    unknownUsage += 1
+  }
+  let outputLimitError: string | undefined
+  const stopMessage = () => outputLimitError ??
+    `费用预算达到上限（${budget.currency} ${budget.maxCost}），下一次请求的预留上限无法满足，已停止发起新采样`
+  const markExceeded = () => {
+    if (spent + reserved >= budget.maxCost - MONEY_EPSILON) exceeded = true
+  }
+  const snapshot = (): CostControlSnapshot => ({
+    currency: budget.currency,
+    maxCost: budget.maxCost,
+    spent,
+    reserved,
+    confirmedCost,
+    unknownChargedCost,
+    unknownUsage,
+    blockedReservations,
+    exceeded,
+  })
   return {
     currency: budget.currency,
     maxCost: budget.maxCost,
     get spent() { return spent },
+    get reserved() { return reserved },
+    get confirmedCost() { return confirmedCost },
+    get unknownChargedCost() { return unknownChargedCost },
     get unknownUsage() { return unknownUsage },
+    get blockedReservations() { return blockedReservations },
     get exceeded() { return exceeded },
     stopMessage,
+    stopForOutputOverrun(limit: number, reported: number) {
+      exceeded = true
+      outputLimitError = `接口回报的输出用量 ${reported} tokens 超出请求上限 ${limit} tokens，已按回报用量记账并停止新请求`
+      return outputLimitError
+    },
+    snapshot,
+    reserve(amount: number, maxAttempts = 1): CostReservation {
+      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) throw Error('费用预留金额必须是非负有限数')
+      if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) throw Error('预留请求次数必须是正整数')
+      if (exceeded || spent + reserved + amount > budget.maxCost + MONEY_EPSILON) {
+        blockedReservations += 1
+        exceeded = true
+        throw new CostBudgetError(stopMessage())
+      }
+      reserved += amount
+      let state: 'active' | 'settled' | 'released' = 'active'
+      const close = (confirmed: number, uncertain: number, unknownCount: number) => {
+        reserved = Math.max(0, reserved - amount)
+        confirmedCost += confirmed
+        unknownChargedCost += uncertain
+        unknownUsage += unknownCount
+        spent = confirmedCost + unknownChargedCost
+        markExceeded()
+      }
+      return {
+        get amount() { return amount },
+        get active() { return state === 'active' },
+        settle(usage, pricing, unknownAttempts = 0) {
+          if (state !== 'active') return null
+          if (!Number.isSafeInteger(unknownAttempts) || unknownAttempts < 0) throw Error('未知用量次数必须是非负整数')
+          state = 'settled'
+          const actual = costOfUsage(usage, pricing)
+          if (actual === null) {
+            close(0, amount, unknownAttempts + 1)
+            return null
+          }
+          // 成功响应的 usage 只涵盖本次请求，早先超时或 5xx 的用量仍未知。
+          close(actual, amount / maxAttempts * unknownAttempts, unknownAttempts)
+          return actual
+        },
+        release() {
+          if (state !== 'active') return
+          state = 'released'
+          reserved = Math.max(0, reserved - amount)
+        },
+        unknown(attempts = 1) {
+          if (state !== 'active') return
+          if (!Number.isSafeInteger(attempts) || attempts < 1) throw Error('未知用量次数必须是正整数')
+          state = 'settled'
+          close(0, amount, attempts)
+        },
+      }
+    },
     add(usage: TokenUsage | undefined, pricing: Pricing | undefined): number | null {
       const cost = costOfUsage(usage, pricing)
       if (cost === null) { unknownUsage += 1; return null }
       spent += cost
-      if (spent >= budget.maxCost - 1e-12) exceeded = true
+      confirmedCost += cost
+      if (spent >= budget.maxCost - MONEY_EPSILON) exceeded = true
       return cost
     },
   }
@@ -136,6 +253,46 @@ function modelOutputCeiling(model: ModelConfig): number {
   return provider === 'anthropic' || provider === 'ollama' ? 2048 : 4096
 }
 
+/** 启用费用控制时，预留所用的输出上限也必须发送给供应商。 */
+export function requestOutputLimit(model: ModelConfig, config: Pick<RunConfig, 'maxTokens' | 'maxCost'>): number | undefined {
+  return config.maxTokens ?? (config.maxCost !== undefined ? modelOutputCeiling(model) : undefined)
+}
+
+function completionCount(model: ModelConfig): number {
+  const n = model.params?.n
+  return model.provider === 'openai' && typeof n === 'number' && Number.isSafeInteger(n) && n > 1 ? n : 1
+}
+
+/**
+ * 为一次外层模型请求计算预留上限。
+ *
+ * HTTP 客户端可能在内部重试，所以预留覆盖 maxRetries+1 次请求的完整输入和最大输出。
+ * 参数兼容性调整只会发生在 4xx 拒绝时，视为未产生用量，不额外放大为一次计费用量。
+ */
+export function estimateRequestCost(model: ModelConfig, config: Pick<RunConfig, 'maxTokens'>, req: ChatRequest): RequestCostEstimate {
+  const text = JSON.stringify({
+    messages: req.messages,
+    tools: req.tools,
+    maxTokens: req.maxTokens,
+    temperature: req.temperature,
+    seed: req.seed,
+    extra: req.extra,
+  })
+  const promptTokens = estimateTokens(text ?? '')
+  const maxCompletionTokens = Math.max(1, req.maxTokens ?? config.maxTokens ?? modelOutputCeiling(model)) * completionCount(model)
+  const maxAttempts = Math.max(1, (model.maxRetries ?? 0) + 1)
+  const amount = costOfUsage(
+    { promptTokens: promptTokens * maxAttempts, completionTokens: maxCompletionTokens * maxAttempts },
+    model.pricing,
+  )
+  return {
+    promptTokens,
+    maxCompletionTokens,
+    maxAttempts,
+    amount: amount ?? Number.POSITIVE_INFINITY,
+  }
+}
+
 /** 启动前粗估费用：按题面字符估算输入、按典型/上限输出估算区间，不含工具多轮与重试。 */
 export function estimateRunCost(config: RunConfig, tasks: EvalTask[]) {
   const repeat = Math.max(1, Math.floor(config.repeat ?? 1))
@@ -144,8 +301,9 @@ export function estimateRunCost(config: RunConfig, tasks: EvalTask[]) {
     const maxOutputTokens = config.maxTokens ?? modelOutputCeiling(model)
     const typicalOutput = Math.min(maxOutputTokens, 1024)
     const promptTokens = promptTokensPerSample * repeat
-    const completionTokens = tasks.length * repeat * typicalOutput
-    const upperCompletion = tasks.length * repeat * maxOutputTokens
+    const outputs = tasks.length * repeat * completionCount(model)
+    const completionTokens = outputs * typicalOutput
+    const upperCompletion = outputs * maxOutputTokens
     return {
       modelId: model.id,
       label: model.label,

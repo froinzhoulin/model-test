@@ -4,16 +4,18 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import type { Dimension, ModelConfig, ProviderKind, RunConfig } from './types.ts'
+import type { Dimension, ModelConfig, ProviderKind, RunConfig, RunProfile } from './types.ts'
 import { DIMENSIONS } from './types.ts'
 import type { TestPreset } from './console/plans.ts'
+import type { StoredTaskSet } from './taskSets.ts'
 
 /** 配置文件原始结构。 */
 export interface RawConfig {
   models?: ModelConfig[]
   presets?: TestPreset[]
+  taskSets?: StoredTaskSet[]
   run?: {
-    profile?: 'full' | 'quick' | 'challenge' | 'holdout' | 'project'
+    profile?: RunProfile
     dimensions?: Dimension[]
     taskIds?: string[]
     concurrency?: number
@@ -186,5 +188,6 @@ export async function loadConfig(configPath: string): Promise<RunConfig> {
     maxRetries: run.maxRetries,
     providerConcurrency: run.providerConcurrency,
     maxCost: run.maxCost,
+    ...(expanded.taskSets ? { taskSets: expanded.taskSets } : {}),
   }
 }

@@ -1,7 +1,7 @@
 import { costSummary } from './cost.ts'
-import { failureOf, FAILURE_LABELS } from './failures.ts'
+import { completedAttempts as attemptsOf, failureOf, FAILURE_LABELS } from './failures.ts'
 import { DIMENSIONS, DIMENSION_LABELS } from './types.ts'
-import type { AttemptResult, RunReport, TaskResult } from './types.ts'
+import type { RunReport, TaskResult } from './types.ts'
 import { SUB_ABILITIES, subAbilityFor, TAXONOMY_VERSION } from './taskTaxonomy.ts'
 
 export const ANALYSIS_VERSION = '1.3'
@@ -25,10 +25,7 @@ export function boundedMeanInterval(values: number[], confidence = 0.95): Interv
 const mean = (xs: number[]) => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null
 const clamp = (x: number) => Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0
 
-/** 重复采样按题聚合，不能把同一道题的多次回答当成独立题目。 */
-export function attemptsOf(result: TaskResult): AttemptResult[] {
-  return result.attempts?.length ? result.attempts : [result]
-}
+export { attemptsOf }
 
 export function percentile(values: number[], q: number): number | null {
   if (!values.length) return null
@@ -81,7 +78,11 @@ function summarize(rows: TaskResult[], familyOf: (row: TaskResult) => string = r
     interval: bootstrapClusters(rows.map((r,i)=>({family:familyOf(r),score:scores[i]}))),
     passAt1,
     anyPass: mean(rows.map((r) => Number(attemptsOf(r).some((a) => !a.error && a.passed)))),
-    stablePass: mean(rows.map((r) => Number(attemptsOf(r).every((a) => !a.error && a.passed)))),
+    stablePass: mean(rows.map((row) => {
+      const samples = attemptsOf(row)
+      const complete = row.plannedSamples === undefined || samples.length === row.plannedSamples
+      return Number(complete && samples.every(sample => !sample.error && sample.passed))
+    })),
     repeatedTasks: repeated.length,
     unstableTasks: unstable,
     instability: repeated.length ? unstable / repeated.length : null,
@@ -105,7 +106,11 @@ export function analyzeReport(report: RunReport) {
   const taskIds = new Set(report.tasks.map((t) => t.id))
   const modelIds = new Set(report.models.map((m) => m.modelId))
   const unique = new Map<string, TaskResult>()
-  for (const row of report.results) if (taskIds.has(row.taskId) && modelIds.has(row.modelId)) unique.set(`${row.modelId}\0${row.taskId}`, row)
+  for (const row of report.results) {
+    if (taskIds.has(row.taskId) && modelIds.has(row.modelId) && attemptsOf(row).length) {
+      unique.set(`${row.modelId}\0${row.taskId}`, row)
+    }
+  }
   const results = [...unique.values()]
   const taskById = new Map(report.tasks.map(t => [t.id, t]))
   const familyOf = (row: TaskResult) => taskById.get(row.taskId)?.familyId ?? row.taskId.split('@')[0]
@@ -181,6 +186,9 @@ export function analyzeReport(report: RunReport) {
     }
   }
   const warnings: string[] = []
+  if (results.some(row => row.plannedSamples !== undefined && attemptsOf(row).length < row.plannedSamples)) {
+    warnings.push('部分题目的计划采样尚未完成，统计仅包含已保存的样本。')
+  }
   if (report.tasks.some(task => task.subAbility) && report.config.taxonomyVersion !== TAXONOMY_VERSION) {
     warnings.push('历史报告的子能力标签已按当前题型映射重算；原始答案与得分未改变。')
   }

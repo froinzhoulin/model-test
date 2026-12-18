@@ -1,6 +1,6 @@
 import { regressionGate } from '../regression.ts'
 import { cleanupRuns } from '../cleanup.ts'
-import { estimateRunCost, resolveCostBudget, validatePricing } from '../cost.ts'
+import { estimateRunCost, requestOutputLimit, resolveCostBudget, validatePricing } from '../cost.ts'
 import { compareRuns } from '../compare.ts'
 import { validateBudget, budgetFor } from '../budget.ts'
 import { findPython } from '../checkers/codeRunner.ts'
@@ -19,7 +19,11 @@ import { readReviews, saveReview, validateReview } from '../reviews.ts'
 import { auditHumanReviews } from '../reviewAudit.ts'
 import { runEvaluation } from '../runner.ts'
 import { ALL_TASKS, selectTasks, tasksByDimension } from '../tasks/index.ts'
-import type { ModelConfig, ProviderKind, RunConfig, RunReport, RunEvent } from '../types.ts'
+import {
+  BUILTIN_TASK_SETS, TaskSetError, createStoredTaskSet, customProfileSummary, selectTasksForProfile,
+  taskSetDetail, taskSetSummaries, tasksFromStoredSet,
+} from '../taskSets.ts'
+import type { CostControlSnapshot, ModelConfig, ProviderKind, RunConfig, RunReport, RunEvent } from '../types.ts'
 import { DIMENSIONS, DIMENSION_LABELS } from '../types.ts'
 import { createLogger } from '../util/logger.ts'
 import { fetchGuarded, readResponseText } from '../util/safeHttp.ts'
@@ -72,6 +76,7 @@ interface ActiveRun {
   outputDir?: string
   reportUrl?: string
   files: Array<{ label: string; url: string }>
+  cost?: CostControlSnapshot
 }
 
 const DEFAULT_BASE: Record<ProviderKind, string> = {
@@ -320,6 +325,17 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
   async function state() {
     const raw = await readRawConfig(configPath)
     const runSettings = raw.run ?? {}
+    const customSets = raw.taskSets ?? []
+    const builtinProfiles = Object.fromEntries(BUILTIN_TASK_SETS.map(({ profile }) => {
+      const tasks = selectTasks({ profile })
+      return [profile, { total: tasks.length, byDimension: tasksByDimension(tasks), seededByDimension: tasksByDimension(tasks.filter(t => t.seeded)),
+        catalog: (profile === 'quick' ? ALL_TASKS : tasks).map(t => ({ id: t.id, dimension: t.dimension, seeded: !!t.seeded })) }]
+    }))
+    const customProfiles = Object.fromEntries(customSets.map(set => {
+      const tasks = tasksFromStoredSet(set)
+      return [`custom:${set.id}`, { name: set.name, total: tasks.length, byDimension: tasksByDimension(tasks),
+        seededByDimension: tasksByDimension([]), catalog: tasks.map(t => ({ id: t.id, dimension: t.dimension, seeded: false })) }]
+    }))
     return {
       configPath,
       outputDir: rootDir(raw),
@@ -334,12 +350,9 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
       tasks: { total: ALL_TASKS.length, byDimension: tasksByDimension(),
         seeded: ALL_TASKS.filter((t) => t.seeded).length,
         applied: ALL_TASKS.filter((t) => t.id.startsWith('app-')).length,
-        profiles: Object.fromEntries(['full', 'quick', 'challenge', 'holdout', 'project'].map((profile) => {
-          const tasks = selectTasks({ profile: profile as RunConfig['profile'] })
-          return [profile, { total: tasks.length, byDimension: tasksByDimension(tasks), seededByDimension: tasksByDimension(tasks.filter(t=>t.seeded)),
-            catalog: (profile === 'quick' ? ALL_TASKS : tasks).map(t => ({ id: t.id, dimension: t.dimension, seeded: !!t.seeded })) }]
-        })),
+        profiles: { ...builtinProfiles, ...customProfiles },
       },
+      taskSets: taskSetSummaries(customSets),
       active: active
         ? {
             runId: active.runId,
@@ -368,6 +381,7 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
       firstEventSeq: active.events[0]?.seq ?? 0,
       logUrl: active.runId ? `/runs/${active.runId}/events.jsonl` : undefined,
       summary,
+      cost: active.cost,
       reportUrl: active.reportUrl,
       files: active.files,
       error: active.error,
@@ -397,7 +411,11 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
       // ---------- 静态 ----------
       const assets: Record<string, [string, string]> = {
         '/assets/admin.css': ['admin.css', 'text/css'],
+        '/assets/theme.css': ['theme.css', 'text/css'],
+        '/assets/report.css': ['report.css', 'text/css'],
         '/assets/admin.js': ['admin.js', 'text/javascript'],
+        '/assets/reports.js': ['reports.js', 'text/javascript'],
+        '/assets/tasksets.js': ['tasksets.js', 'text/javascript'],
         '/assets/console.js': ['console.js', 'text/javascript'],
         '/assets/selection.js': ['selection.js', 'text/javascript'],
         '/assets/compare.js': ['compare.js', 'text/javascript'],
@@ -414,7 +432,7 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
         res.end(content)
         return
       }
-      if (method === 'GET' && ['/', '/index.html', '/selection', '/compare'].includes(url.pathname)) {
+      if (method === 'GET' && ['/', '/index.html', '/reports', '/selection', '/compare'].includes(url.pathname)) {
         const html = await readFile(path.join(opts.webDir, 'console.html'), 'utf8')
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
         res.end(html)
@@ -432,8 +450,9 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
 
       const auditMatch = url.pathname.match(/^\/api\/runs\/(\d{8}-\d{6}(?:-\d+)?)\/review-audit$/)
       if (method === 'GET' && auditMatch) {
-        const runDir = path.dirname(await runFile(rootDir(await readRawConfig(configPath)), auditMatch[1], 'results.json'))
-        return send(res, 200, await auditHumanReviews(runDir))
+        const raw = await readRawConfig(configPath)
+        const runDir = path.dirname(await runFile(rootDir(raw), auditMatch[1], 'results.json'))
+        return send(res, 200, await auditHumanReviews(runDir, raw.taskSets ?? []))
       }
 
       if (method === 'GET' && url.pathname.startsWith('/runs/')) {
@@ -457,6 +476,45 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
         return send(res, 200, await state())
       }
 
+      const taskSetSeed = (value: string | null) => {
+        if (value === null || value === '') return 20260101
+        const seed = Number(value)
+        if (!Number.isSafeInteger(seed)) throw new RequestError(400, 'seed 必须是整数')
+        return seed
+      }
+      const taskSetMatch = url.pathname.match(/^\/api\/task-sets\/([A-Za-z0-9][A-Za-z0-9-]{0,63})$/)
+      if (method === 'GET' && url.pathname === '/api/task-sets') {
+        const raw = await readRawConfig(configPath)
+        return send(res, 200, { sets: taskSetSummaries(raw.taskSets ?? [], taskSetSeed(url.searchParams.get('seed'))) })
+      }
+      if (method === 'POST' && url.pathname === '/api/task-sets') {
+        const body = await readJson(req, 5_000_000)
+        const set = await updateRawConfig(configPath, raw => {
+          raw.taskSets = raw.taskSets ?? []
+          const created = createStoredTaskSet(body, raw.taskSets)
+          raw.taskSets.push(created)
+          return created
+        })
+        return send(res, 201, { set: customProfileSummary(set) })
+      }
+      if (taskSetMatch && method === 'GET') {
+        const raw = await readRawConfig(configPath)
+        return send(res, 200, { set: taskSetDetail(taskSetMatch[1], raw.taskSets ?? [], taskSetSeed(url.searchParams.get('seed'))) })
+      }
+      if (taskSetMatch && method === 'DELETE') {
+        const id = taskSetMatch[1]
+        if (BUILTIN_TASK_SETS.some(set => set.id === id)) throw new RequestError(400, '内置题集不能删除')
+        await updateRawConfig(configPath, raw => {
+          const sets = raw.taskSets ?? []
+          if (!sets.some(set => set.id === id)) throw new RequestError(404, '题集不存在或已删除')
+          if ((raw.presets ?? []).some(preset => preset.plan.profile === `custom:${id}`)) {
+            throw new RequestError(409, '有已保存的测试模板正在使用这个题集，请先删除或修改相关模板')
+          }
+          raw.taskSets = sets.filter(set => set.id !== id)
+        })
+        return send(res, 200, { deleted: true })
+      }
+
       const presetMatch = url.pathname.match(/^\/api\/presets\/([a-zA-Z0-9-]+)$/)
       if (url.pathname === '/api/presets' && method === 'GET') {
         return send(res, 200, { presets: (await readRawConfig(configPath)).presets ?? [] })
@@ -475,7 +533,7 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
           try {
             name = presetName(body.name)
             if (!body.plan || typeof body.plan !== 'object' || Array.isArray(body.plan)) throw Error('缺少测试计划')
-            plan = normalizePlan(body.plan as Record<string, unknown>, raw.run)
+            plan = normalizePlan(body.plan as Record<string, unknown>, raw.run, raw.taskSets ?? [])
           } catch (error) { throw new RequestError(400, (error as Error).message) }
           if (presets.some(p => p.id !== existing?.id && p.name.toLowerCase() === name.toLowerCase())) throw new RequestError(409, '已有同名模板，请更换名称或更新原模板')
           if (!existing && presets.length >= 100) throw new RequestError(400, '最多保存 100 个模板，请先删除不用的模板')
@@ -495,7 +553,7 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
         const file = await runFile(rootDir(raw), planMatch[1], 'results.json')
         const report = JSON.parse(await readBoundedFile(file)) as RunReport
         try {
-          const plan = planFromSnapshot(report.config)
+          const plan = planFromSnapshot(report.config, raw.taskSets ?? [])
           const warnings = ['复制测试范围和运行参数；模型连接及供应商参数使用当前配置。']
           if (report.config.maxRetries === undefined) warnings.push('旧报告没有单独记录全局重试次数，将使用当前配置或模型默认值。')
           return send(res, 200, { plan, warnings })
@@ -571,7 +629,7 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
         const body = await readJson(req)
         const raw = await readRawConfig(configPath)
         let plan
-        try { plan = normalizePlan(body, raw.run) }
+        try { plan = normalizePlan(body, raw.run, raw.taskSets ?? []) }
         catch (error) { return send(res, 400, { error: (error as Error).message }) }
         const requestId = body.requestId
         if (requestId !== undefined && (typeof requestId !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(requestId))) {
@@ -596,7 +654,7 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
 
         const { modelIds: _modelIds, ...settings } = plan
         const config: RunConfig = { ...settings, models, outputDir: rootDir(raw) }
-        const tasks = selectTasks(plan)
+        const tasks = selectTasksForProfile(plan, raw.taskSets ?? [])
         const total = models.length * tasks.length * (plan.repeat ?? 1)
         let costBudget
         try { validateBudget(config); validateWorkload(models.length, tasks.length, plan.repeat ?? 1); costBudget = resolveCostBudget(config) }
@@ -612,7 +670,10 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
             ...(!js.available ? ['JavaScript 安全执行不可用：' + js.error + '；相关题目不发送模型请求'] : []),
             ...(costBudget && estimate.totalUpperBoundCost !== null && estimate.totalUpperBoundCost > costBudget.maxCost
               ? [`按输出上限估算的费用上限为 ${costBudget.currency} ${estimate.totalUpperBoundCost.toFixed(2)}，可能超过费用上限 ${costBudget.currency} ${costBudget.maxCost}；达到上限后将停止发起新的采样`] : [])]
-          return send(res,200,{samples:total,blockedTasks,warnings,costEstimate:{...estimate,budget:costBudget},budgets:models.map(m=>({modelId:m.id,...budgetFor(m,config),maxTokens:config.maxTokens}))})
+          const budgets = models.map(model => ({
+            modelId: model.id, ...budgetFor(model, config), maxTokens: requestOutputLimit(model, config),
+          }))
+          return send(res, 200, { samples: total, blockedTasks, warnings, costEstimate: { ...estimate, budget: costBudget }, budgets })
         }
         const run: ActiveRun = {
           runId: '',
@@ -645,8 +706,11 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
                 run.outputDir = outputDir
               },
               onResult: (r) => {
-                run.done += r.attempts?.length ?? 1
-                run.progress.record(r)
+                run.done += r.completedSamples ?? r.attempts?.length ?? 1
+                if (r.completedSamples !== 0) run.progress.record(r)
+              },
+              onCost: snapshot => {
+                run.cost = snapshot
               },
               onEvent: event => {
                 run.eventCount = event.seq
@@ -654,9 +718,8 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
                 if (run.events.length > 300) run.events.shift()
               },
             })
-            run.reportUrl = `/runs/${outcome.report.runId}/report.html`
             if (outcome.report.stopReason) { run.stopped = true; run.error = outcome.report.stopReason }
-            await writeReportFiles(outcome.report, outcome.outputDir, run)
+            await writeReport(outcome.report, outcome.outputDir, run)
             run.status = 'done'
             run.finishedAt = Date.now()
           } catch (err) {
@@ -684,7 +747,7 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
     } catch (err) {
       if (res.headersSent) { res.destroy(); return }
       const redact = logRedactor((await readRawConfig(configPath).catch(() => ({ models: [] }))).models ?? [])
-      const status = err instanceof RequestError || err instanceof FileBoundaryError ? err.status
+      const status = err instanceof RequestError || err instanceof FileBoundaryError || err instanceof TaskSetError ? err.status
         : (err as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 500
       return send(res, status, { error: redact((err as Error).message) })
     }
@@ -732,21 +795,13 @@ export function startConsole(opts: ServeOptions): Promise<http.Server> {
 /* 报告落盘                                                            */
 /* ------------------------------------------------------------------ */
 
-async function writeReportFiles(report: RunReport, outputDir: string, run: ActiveRun): Promise<void> {
+async function writeReport(report: RunReport, outputDir: string, run: ActiveRun): Promise<void> {
   await mkdir(outputDir, { recursive: true })
   await writeFile(path.join(outputDir, 'report.html'), renderReport(report), 'utf8')
-  run.files.push({ label: '全量报告', url: `/runs/${report.runId}/report.html` })
-  run.files.push({ label: '分析数据 JSON', url: `/runs/${report.runId}/analysis.json` })
-  run.files.push({ label: '执行日志 JSONL', url: `/runs/${report.runId}/events.jsonl` })
-  for (const m of report.models) {
-    const safe = m.modelId.replace(/[^\w.-]/g, '_')
-    await writeFile(
-      path.join(outputDir, `report-${safe}.html`),
-      renderReport(report, { singleModelId: m.modelId }),
-      'utf8',
-    )
-    run.files.push({ label: `${m.label} 专属报告`, url: `/runs/${report.runId}/report-${safe}.html` })
-  }
+  run.reportUrl = `/runs/${report.runId}/report.html`
+  run.files.push({ label: '测试报告', url: run.reportUrl })
+  run.files.push({ label: '分析数据', url: `/runs/${report.runId}/analysis.json` })
+  run.files.push({ label: '测试过程', url: `/runs/${report.runId}/events.jsonl` })
 }
 
 /* ------------------------------------------------------------------ */

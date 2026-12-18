@@ -56,13 +56,14 @@ export function reasoningForLog(value: string | null | undefined, redact: (text:
 }
 
 export function createEventLog(file: string, runId: string, models: ModelConfig[], logger: Logger,
-  onEvent?: (event: RunEvent) => void) {
+  onEvent?: (event: RunEvent) => void, startSequence = 0) {
   const redact = logRedactor(models)
-  let sequence = 0
+  let sequence = Math.max(0, Math.floor(startSequence))
   let pending = Promise.resolve()
   let writeFailed = false
   return {
     redact,
+    get seq() { return sequence },
     emit(input: RunEventInput) {
       const event: RunEvent = { ...input, seq: ++sequence, runId, at: new Date().toISOString() }
       // 每个事件限制总文本量，避免巨大工具输出拖慢轮询和撑满内存。

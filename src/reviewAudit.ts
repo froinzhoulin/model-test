@@ -2,7 +2,7 @@ import type { RunReport, TranscriptEntry } from './types.ts'
 import { readReviews } from './reviews.ts'
 import { reconstructContext } from './rejudge.ts'
 import { taskInputHash, GRADER_VERSION } from './provenance.ts'
-import { selectTasks } from './tasks/index.ts'
+import { selectTasksForProfile, type StoredTaskSet } from './taskSets.ts'
 import { safeFile, readBoundedFile } from './util/runFiles.ts'
 
 export interface ReviewAuditRow {
@@ -18,11 +18,11 @@ export interface ReviewAuditRow {
   detail: string
 }
 
-export async function auditHumanReviews(runDir: string) {
+export async function auditHumanReviews(runDir: string, customTaskSets: StoredTaskSet[] = []) {
   const report = JSON.parse(await readBoundedFile(await safeFile(runDir, 'results.json'))) as RunReport
   const reviews = await readReviews(runDir)
-  const tasks = new Map(selectTasks({ profile: report.config.profile, seed: report.config.seed,
-    seeds: report.config.seeds }).map(task => [task.id, task]))
+  const tasks = new Map(selectTasksForProfile({ profile: report.config.profile, seed: report.config.seed,
+    seeds: report.config.seeds }, customTaskSets).map(task => [task.id, task]))
   const rows: ReviewAuditRow[] = []
   const skipped: Array<{ modelId: string; taskId: string; attempt: number; reason: string }> = []
   for (const review of reviews) {

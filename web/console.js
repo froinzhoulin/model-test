@@ -24,6 +24,25 @@
       .replace(/"/g, '&quot;');
   }
 
+  var abilityNames = { reasoning: '推理与数学', instruction: '按要求回答', coding: '写代码', context: '阅读长文', tools: '使用工具' };
+  function modelName(id) {
+    return state?.models.find(function (m) { return m.id === id; })?.label || id;
+  }
+  function reportPage(id) { return '/reports?run=' + encodeURIComponent(id); }
+  function explain(message) {
+    var msg = String(message || '');
+    if (/401|403|密钥|apiKey|API key|环境变量/i.test(msg)) return '无法使用此密钥，请检查密钥和服务地址。';
+    if (/429|限流/.test(msg)) return '现在使用的人太多，请稍后再试。';
+    if (/超时|timeout/i.test(msg)) return '等待时间过长，请稍后再试或调长等待时间。';
+    if (/币种|货币/.test(msg)) return '请为所有模型选择同一种货币。';
+    if (/未配置单价/.test(msg)) return '限制费用前，请先在模型管理里填写每个模型的价格。';
+    if (/预算达到|费用上限|超出请求上限/.test(msg)) return '已达到费用或回答长度限制，请在报告中查看详情。';
+    if (/取消|待续跑/.test(msg)) return '测试已停止，已完成的回答会保留。';
+    if (/网络|fetch|ECONN|HTTP|ENOTFOUND/i.test(msg)) return '连接失败，请检查服务地址和网络后重试。';
+    return msg.replace(/评测/g, '测试').replace(/并发/g, '同时作答数').replace(/采样/g, '回答')
+      .replace(/种子/g, '题目版本号').replace(/温度/g, '回答变化程度').replace(/维度/g, '题目类别')
+      .replace(/供应商/g, '服务商').replace(/端点|baseUrl/g, '服务地址').replace(/参数/g, '设置');
+  }
   function api(path, method, body) {
     var opts = { method: method || 'GET', headers: {} };
     if (body !== undefined) {
@@ -32,7 +51,7 @@
     }
     return fetch(path, opts).then(function (r) {
       return r.json().then(function (j) {
-        if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+        if (!r.ok) throw new Error(explain(j.error || ('HTTP ' + r.status)));
         return j;
       });
     });
@@ -42,7 +61,7 @@
   function renderModels(models) {
     var configured = models.filter(function (m) { return m.provider === 'mock' || m.provider === 'ollama' || m.keySource === 'inline' || m.keySource === 'env'; }).length;
     $('overview-model-count').textContent = models.length;
-    $('overview-model-note').textContent = configured + ' 个配置齐全' + (configured < models.length ? '，' + (models.length - configured) + ' 个待配置' : '');
+    $('overview-model-note').textContent = configured + ' 个已设置好' + (configured < models.length ? '，' + (models.length - configured) + ' 个待设置' : '');
     drawModelRows(models);
     renderRunModels(models);
   }
@@ -56,20 +75,20 @@
     });
     $('modelcount').textContent = visible.length + ' / ' + models.length + ' 个模型';
     if (!visible.length) {
-      list.innerHTML = '<tr><td colspan="5"><div class="empty">' + (models.length ? '没有匹配的模型，请调整搜索或协议筛选。' : '还没有配置模型，点击右上角「添加模型」开始。') + '</div></td></tr>';
+      list.innerHTML = '<tr><td colspan="5"><div class="empty">' + (models.length ? '没有匹配的模型，请调整名称或服务商。' : '还没有添加模型，点击右上角「添加模型」开始。') + '</div></td></tr>';
       return;
     }
     list.innerHTML = visible.map(function (m) {
       var usable = m.provider === 'mock' || m.provider === 'ollama' || m.keySource === 'inline' || m.keySource === 'env';
-      var keyText = m.provider === 'mock' || m.provider === 'ollama' ? '无需密钥' : m.keySource === 'none' ? '未配置密钥'
-        : m.keySource === 'env-missing' ? '环境变量未设置：' + esc(m.keyHint)
-        : (m.keySource === 'env' ? '环境变量 ' + esc(m.keyHint) : '密钥已保存 ' + esc(m.keyHint));
-      var protocol = { openai: 'OpenAI 兼容', anthropic: 'Anthropic', ollama: 'Ollama', mock: 'Mock' }[m.provider] || m.provider;
+      var keyText = m.provider === 'mock' || m.provider === 'ollama' ? '无需密钥' : m.keySource === 'none' ? '未填写密钥'
+        : m.keySource === 'env-missing' ? '请检查密钥来源' + esc(m.keyHint)
+        : (m.keySource === 'env' ? '密钥来自本机设置 ' + esc(m.keyHint) : '密钥已保存 ' + esc(m.keyHint));
+      var protocol = { openai: 'OpenAI 等', anthropic: 'Anthropic', ollama: 'Ollama', mock: '模拟模型' }[m.provider] || m.provider;
       return '<tr><td><div class="model-identity"><span class="model-avatar" aria-hidden="true">' + esc((m.label || m.model).slice(0, 1).toUpperCase()) + '</span><div><strong>' + esc(m.label) + '</strong><small>' + esc(m.id) + '</small></div></div><div class="probe" data-probe="' + esc(m.id) + '"></div></td>' +
         '<td><span class="status-badge neutral">' + esc(protocol) + '</span></td>' +
         '<td><strong>' + esc(m.model) + '</strong><small class="endpoint">' + esc(m.baseUrl || (m.provider === 'mock' ? '离线自测' : '默认地址')) + '</small></td>' +
-        '<td><span class="status-badge' + (usable ? '' : ' warning') + '">' + (usable ? '配置齐全' : '待配置') + '</span><small>' + keyText + '</small></td>' +
-        '<td><div class="row-actions"><button class="btn btn-sm btn-text" data-act="edit" data-id="' + esc(m.id) + '">编辑</button><button class="btn btn-sm btn-text" data-act="test" data-id="' + esc(m.id) + '">试连</button><button class="btn btn-sm btn-text btn-danger" data-act="del" data-id="' + esc(m.id) + '">删除</button></div></td></tr>';
+        '<td><span class="status-badge' + (usable ? '' : ' warning') + '">' + (usable ? '已设置好' : '待设置') + '</span><small>' + keyText + '</small></td>' +
+        '<td><div class="row-actions"><button class="btn btn-sm btn-text" data-act="edit" data-id="' + esc(m.id) + '">编辑</button><button class="btn btn-sm btn-text" data-act="test" data-id="' + esc(m.id) + '">检查连接</button><button class="btn btn-sm btn-text btn-danger" data-act="del" data-id="' + esc(m.id) + '">删除</button></div></td></tr>';
     }).join('');
   }
   $('model-search').addEventListener('input', function () { if (state) drawModelRows(state.models); });
@@ -95,7 +114,7 @@
 
   function renderDims(dims) {
     $('run-dims').innerHTML = dims.map(function (d) {
-      return '<label class="check"><input type="checkbox" data-dim="' + esc(d.id) + '" checked>' + esc(d.label) + '</label>';
+      return '<label class="check"><input type="checkbox" data-dim="' + esc(d.id) + '" checked>' + esc(abilityNames[d.id] || d.label) + '</label>';
     }).join('');
     updateEstimate();
   }
@@ -133,18 +152,18 @@
   }
 
   function planError() {
-    if (!state) return '正在读取配置';
+    if (!state) return '正在读取设置';
     if (missingModels().length) return '请先处理已删除的模型';
-    if (!picked('input[data-model]', 'data-model').length || !picked('input[data-dim]', 'data-dim').length) return '请选择模型和能力维度';
+    if (!picked('input[data-model]', 'data-model').length || !picked('input[data-dim]', 'data-dim').length) return '请至少选择一个模型和一类题目';
     var required = ['r-repeat', 'r-conc', 'r-seed'];
     var invalid = Object.values(planFields).find(function (id) { return !$(id).checkValidity() || (required.includes(id) && !$(id).value.trim()); });
     if (invalid) return '请检查「' + document.querySelector('label[for="' + invalid + '"]').textContent + '」的数值范围';
     var seedText = $('r-seeds').value.trim();
     if (seedText) {
       var parts = seedText.split(','), seeds = parts.map(function (s) { return Number(s.trim()); });
-      if (parts.some(function (s) { return !s.trim(); }) || seeds.length > 10 || !seeds.every(Number.isSafeInteger) || new Set(seeds).size !== seeds.length) return '请输入最多 10 个不重复整数种子';
+      if (parts.some(function (s) { return !s.trim(); }) || seeds.length > 10 || !seeds.every(Number.isSafeInteger) || new Set(seeds).size !== seeds.length) return '版本号要用不同的整数，最多 10 个';
     }
-    if (!Number.isSafeInteger(Number($('r-seed').value))) return '种子必须是安全范围内的整数';
+    if (!Number.isSafeInteger(Number($('r-seed').value))) return '请填写较短的整数作为题目版本号';
     return '';
   }
 
@@ -158,7 +177,7 @@
         modelIds: Object.keys(selected).filter(function (id) { return selected[id]; }),
         dimensions: picked('input[data-dim]', 'data-dim'), taskIds: planTaskIds }));
       $('draft-status').textContent = '草稿已自动保存到当前浏览器。';
-    } catch { $('draft-status').textContent = '当前浏览器无法保存草稿，请将参数保存为模板。'; }
+    } catch { $('draft-status').textContent = '当前浏览器无法保存草稿，请将设置保存为模板。'; }
   }
 
   function applyPlan(plan, fields) {
@@ -172,7 +191,7 @@
         : key === 'seeds' ? (value || []).join(',')
         : value === undefined ? '' : key.endsWith('TimeoutMs') ? value / 1000 : value;
       if (key === 'profile' && !$(id).value) $(id).value = 'full';
-      if (['maxTokens', 'temperature', 'maxRetries', 'requestTimeoutMs', 'taskTimeoutMs'].includes(key)) $(id).placeholder = '使用当前配置默认值';
+      if (['maxTokens', 'temperature', 'maxRetries', 'requestTimeoutMs', 'taskTimeoutMs'].includes(key)) $(id).placeholder = '使用默认设置';
     });
     renderRunModels(state.models);
     document.querySelectorAll('input[data-dim]').forEach(function (el) { el.checked = !plan.dimensions || plan.dimensions.includes(el.dataset.dim); });
@@ -191,7 +210,7 @@
           [draft.modelIds, draft.dimensions, draft.taskIds || []].some(function (list) { return !Array.isArray(list) || list.some(function (v) { return typeof v !== 'string'; }); })) throw Error('草稿格式不兼容');
       applyPlan(draft, draft.fields);
       $('draft-status').textContent = '已恢复上次编辑的测试草稿。';
-    } catch { $('draft-status').textContent = '上次草稿无法恢复，当前使用默认参数。'; }
+    } catch { $('draft-status').textContent = '上次草稿无法恢复，当前使用默认设置。'; }
   }
 
   function renderPresets(preferred) {
@@ -223,7 +242,7 @@
     var preset = presets.find(function (p) { return p.id === $('preset-select').value; });
     if (!preset || !state) return;
     planAction++; planWarnings = []; applyPlan(preset.plan);
-    $('preset-message').textContent = '已加载「' + preset.name + '」，确认参数后可开始测试。';
+    $('preset-message').textContent = '已加载「' + preset.name + '」，确认设置后可开始测试。';
   });
   function savePreset(update) {
     if (presetBusy) return;
@@ -252,7 +271,7 @@
     applyPlan({ modelIds: state.models.map(function (m) { return m.id; }), profile: 'full', repeat: 3, concurrency: 3,
       temperature: 0, seed: 20260101, maxTokens: 8192, maxRetries: 1, requestTimeoutMs: 60000, taskTimeoutMs: 180000 });
     $('preset-select').value = ''; $('preset-name').value = ''; presetButtons();
-    $('draft-status').textContent = '已重置为默认测试参数，并保存新草稿。';
+    $('draft-status').textContent = '已重置为默认测试设置，并保存新草稿。';
   });
   $('plan-drop-missing').addEventListener('click', function () { missingModels().forEach(function (id) { delete selected[id]; }); updateEstimate(); saveDraft(); });
   $('task-scope-clear').addEventListener('click', function () { planTaskIds = undefined; updateEstimate(); saveDraft(); });
@@ -264,6 +283,17 @@
     var dims = picked('input[data-dim]', 'data-dim');
     var perModel = 0;
     var profile = state.tasks.profiles[$('r-profile').value];
+    if (!profile) {
+      $('taskcount').textContent = '—';
+      $('plan-profile').textContent = '—';
+      $('plan-models').textContent = '—';
+      $('plan-tasks').textContent = '—';
+      $('plan-repeat').textContent = '—';
+      $('plan-samples').textContent = '—';
+      $('estimate').textContent = '请选择一个可用的题集。';
+      $('run-btn').disabled = true;
+      return;
+    }
     var byDim = profile.byDimension;
     var labels = { reasoning: '推理与数学', instruction: '指令遵循', coding: '编码能力', context: '长上下文', tools: '工具调用' };
     var seedText=$('r-seeds').value.trim();
@@ -278,6 +308,7 @@
     var repeat = Number($('r-repeat').value);
     var validRepeat = Number.isSafeInteger(repeat) && repeat >= 1 && repeat <= 100;
     var calls = valid && validRepeat ? models.length * perModel * repeat : 0;
+    $('taskcount').textContent = valid ? perModel + ' 道题' : '—';
     $('plan-profile').textContent = $('r-profile').selectedOptions[0].textContent.split(' · ')[0];
     $('plan-models').textContent = models.length + ' 个';
     $('plan-tasks').textContent = valid ? perModel + ' 题' : '—';
@@ -285,15 +316,28 @@
     $('plan-samples').textContent = valid && validRepeat ? calls.toLocaleString('zh-CN') : '—';
     var error = planError();
     if (error || !valid || !validRepeat) {
-      $('estimate').textContent = error || '请检查采样次数和种子';
+      $('estimate').textContent = error || '请检查回答次数和题目版本';
       $('run-btn').disabled = true;
       return;
     }
-    $('estimate').textContent = calls ? ('计划 ' + calls + ' 次题目采样（' + models.length + ' 模型 × ' + perModel + ' 题 × ' + (Number($('r-repeat').value) || 1) + ' 次；工具题和重试可能增加请求）') : '未选择模型或维度';
+    $('estimate').textContent = calls ? models.length + ' 个模型 × ' + perModel + ' 道题 × ' + repeat + ' 次' : '所选类别没有题目，请换一类试试。';
     $('run-btn').disabled = calls === 0 || isRunning || isStarting;
   }
 
   /* ---------------- 运行状态 ---------------- */
+  function stepTitle(event) {
+    if (event.kind === 'attempt_end') {
+      if (event.error) return '本次作答未完成';
+      return (event.passed ? '通过' : '未通过') + ' · 得分 ' + Math.round(event.score * 100) + '%';
+    }
+    return ({
+      attempt_start: '开始答题', model_start: '等待模型回答', model_end: '已收到回答',
+      http_end: event.error ? '连接未成功' : '已收到服务商回复',
+      tool_start: '开始使用工具', tool_end: event.error ? '工具使用失败' : '已收到工具结果',
+      reasoning: '模型的思考过程', grader_start: '正在检查答案', error: '遇到问题'
+    })[event.kind] || '答题进度';
+  }
+
   function renderLogs(run) {
     if (run) {
       if (logRunId !== run.runId) {
@@ -305,7 +349,7 @@
         if (event.seq > logSeq + 1) logGap = true;
         logEvents.push(event); logSeq = event.seq;
         if (!Array.from($('log-model').options).some(function (option) { return option.value === event.modelId; })) {
-          var option = document.createElement('option'); option.value = event.modelId; option.textContent = event.modelId;
+          var option = document.createElement('option'); option.value = event.modelId; option.textContent = modelName(event.modelId);
           $('log-model').appendChild(option);
         }
       });
@@ -325,20 +369,19 @@
       return (!model || e.modelId === model) && (!kind || (kind === 'tool' ? e.kind.indexOf('tool_') === 0 : kind === 'error' ? e.error || e.kind === 'error' || e.passed === false : e.kind === 'reasoning'));
     });
     $('log-count').textContent = '已记录 ' + logCount + ' 条 · 当前显示 ' + visible.length + ' 条' +
-      (logGap || logCount > logEvents.length ? ' · 较早记录请下载日志查看' : '');
+      (logGap || logCount > logEvents.length ? ' · 可下载完整记录查看更早的内容' : '');
     list.innerHTML = visible.map(function (e) {
       var time = new Date(e.at).toLocaleTimeString('zh-CN', {hour12:false});
-      var meta = '#' + e.seq + ' · ' + time + ' · ' + e.modelId + ' / ' + e.taskId + ' · 采样 ' + e.attempt + '/' + e.attempts + (e.round ? ' · 第 ' + e.round + ' 轮' : '');
+      var meta = time + ' · ' + modelName(e.modelId) + ' · ' + (e.taskTitle || e.taskId) + ' · 第 ' + e.attempt + '/' + e.attempts + ' 次回答' + (e.round ? ' · 第 ' + e.round + ' 轮' : '');
       var detail = '<div class="log-detail"><div>' + esc(e.taskTitle) + '</div>';
-      if (e.callId) detail += '<div class="hint">调用 ID：' + esc(e.callId) + '</div>';
-      if (e.arguments !== undefined) detail += '<b>调用参数</b><pre>' + esc(e.arguments) + '</pre>';
-      if (e.content) detail += '<b>' + (e.kind === 'reasoning' ? '接口返回的推理说明' : e.kind === 'tool_end' ? '工具返回结果' : e.kind === 'model_end' ? '模型输出' : '详情') + '</b><pre>' + esc(e.content) + '</pre>';
-      if (e.error) detail += '<b>错误信息</b><pre>' + esc(e.error) + '</pre>';
-      if (e.finishReason) detail += '<div class="hint">结束原因：' + esc(e.finishReason) + '</div>';
-      if (e.usage) detail += '<div class="hint">令牌用量：输入 ' + esc(e.usage.promptTokens == null ? '未知' : e.usage.promptTokens) + ' / 输出 ' + esc(e.usage.completionTokens == null ? '未知' : e.usage.completionTokens) + '</div>';
-      if (e.truncated) detail += '<p class="hint">这条内容过长，保存和显示时已截断。</p>';
-      return '<details class="log-event' + (e.error || e.passed === false ? ' is-error' : e.kind.indexOf('tool_') === 0 ? ' is-tool' : '') + '" data-seq="' + e.seq + '"' + (expanded.has(String(e.seq)) ? ' open' : '') + '><summary><span class="log-meta">' + esc(meta) + '</span><span class="log-title">' + esc(e.message) + '</span>' + (e.durationMs === undefined ? '' : ' · ' + (e.durationMs / 1000).toFixed(2) + 's') + '</summary>' + detail + '</div></details>';
-    }).join('') || '<p class="hint">' + (kind || model ? '当前筛选没有记录。' : '正在准备评测，等待第一条执行记录…') + '</p>';
+      if (e.callId) detail += '<div class="hint">步骤编号 ' + esc(e.callId) + '</div>';
+      if (e.arguments !== undefined) detail += '<b>发送给工具的内容</b><pre>' + esc(e.arguments) + '</pre>';
+      if (e.content && ['reasoning', 'tool_end', 'model_end'].includes(e.kind)) detail += '<b>' + (e.kind === 'reasoning' ? '模型给出的思考过程' : e.kind === 'tool_end' ? '工具的回答' : e.kind === 'model_end' ? '模型的回答' : '详情') + '</b><pre>' + esc(e.content) + '</pre>';
+      if (e.error) detail += '<b>错误信息</b><pre>' + esc(explain(e.error)) + '</pre>';
+      if (e.usage) detail += '<div class="hint">计费用量 · 提问 ' + esc(e.usage.promptTokens == null ? '未知' : e.usage.promptTokens) + ' / 回答 ' + esc(e.usage.completionTokens == null ? '未知' : e.usage.completionTokens) + '</div>';
+      if (e.truncated) detail += '<p class="hint">这条内容过长，只保留了前面的部分。</p>';
+      return '<details class="log-event' + (e.error || e.passed === false ? ' is-error' : e.kind.indexOf('tool_') === 0 ? ' is-tool' : '') + '" data-seq="' + e.seq + '"' + (expanded.has(String(e.seq)) ? ' open' : '') + '><summary><span class="log-meta">' + esc(meta) + '</span><span class="log-title">' + esc(stepTitle(e)) + '</span>' + (e.durationMs === undefined ? '' : ' · ' + (e.durationMs / 1000).toFixed(2) + 's') + '</summary>' + detail + '</div></details>';
+    }).join('') || '<p class="hint">' + (kind || model ? '当前筛选没有记录。' : '测试准备中，稍后会显示答题过程…') + '</p>';
     list.scrollTop = follow ? list.scrollHeight : top;
   }
 
@@ -350,13 +393,13 @@
     isRunning = running;
     $('stop-btn').hidden = !running;
     window.Admin.setRunState(run);
-    $('overview-run-state').textContent = running ? '测试中' : run.status === 'error' ? '运行失败' : run.status === 'done' ? (run.stopped ? '已停止' : '已完成') : '空闲';
+    $('overview-run-state').textContent = running ? '测试中' : run.status === 'error' ? '测试失败' : run.status === 'done' ? (run.stopped ? '已停止' : '已完成') : '空闲';
     $('overview-run-state').dataset.state = run.stopped ? 'stopped' : run.status;
-    $('overview-run-link').href = run.status === 'idle' ? '/#experiment' : '/#activity';
-    $('overview-run-link').textContent = run.status === 'idle' ? '配置并开始一次测试' : '查看进度与执行日志';
+    $('overview-run-link').href = run.reportUrl ? reportPage(run.runId) : run.status === 'idle' ? '/#experiment' : '/#activity';
+    $('overview-run-link').textContent = run.reportUrl ? '查看本次报告' : run.status === 'idle' ? '新建一次测试' : '查看答题进度';
     $('activity-empty').hidden = run.status !== 'idle';
     $('activity-panel').hidden = run.status === 'idle';
-    $('active-run-title').textContent = running ? '测试正在运行' : run.status === 'error' ? '测试运行失败' : run.stopped ? '测试已停止' : '测试已完成';
+    $('active-run-title').textContent = running ? '正在测试' : run.status === 'error' ? '测试未能完成' : run.stopped ? '测试已停止' : '测试已完成';
     $('active-run-id').textContent = run.runId || '正在准备测试';
 
     if (run.status === 'idle') {
@@ -371,38 +414,47 @@
     $('bar').style.width = pct + '%';
     $('prog-text').textContent = run.done + ' / ' + run.total + '（' + pct + '%）';
     $('prog-time').textContent = ((run.elapsedMs || 0) / 1000).toFixed(1) + 's';
+    if (run.cost) {
+      var costText = '已用约 ' + Number(run.cost.spent).toFixed(6) + ' ' + run.cost.currency +
+        ' · 正在作答的预计花费 ' + Number(run.cost.reserved).toFixed(6) +
+        ' · 上限 ' + Number(run.cost.maxCost).toFixed(6);
+      if (run.cost.unknownChargedCost > 0) costText += ' · 其中按最高价格估算的部分为 ' + Number(run.cost.unknownChargedCost).toFixed(6);
+      $('run-cost').textContent = costText;
+      $('run-cost').hidden = false;
+    } else {
+      $('run-cost').hidden = true;
+    }
 
     $('feed').innerHTML = (run.recent || []).slice().reverse().map(function (r) {
       var cls = r.error ? 'err' : (r.passed ? 'pass' : 'fail');
       var mark = cls === 'err' ? '!' : (r.passed ? '✓' : '○');
       return '<li><span class="st ' + cls + '">' + mark + '</span>' +
         '<span class="tid">' + esc(r.taskId) + '</span>' +
-        '<span class="tid" style="width:110px">' + esc(r.modelId) + '</span>' +
-        '<span class="det">' + esc(String(r.detail).slice(0, 90)) + '</span></li>';
+        '<span class="tid" style="width:110px">' + esc(modelName(r.modelId)) + '</span>' +
+        '<span class="det">' + (r.error ? '未能完成' : r.passed ? '通过' : '未通过') + '</span></li>';
     }).join('');
 
     if (run.error) {
       $('run-error').hidden = false;
-      $('run-error').textContent = run.error;
+      $('run-error').textContent = run.error ? explain(run.error) : '';
     }
 
     if (run.status === 'done' && run.summary) {
       $('summary').hidden = false;
-      var labelById = {};
-      (state.models || []).forEach(function (m) { labelById[m.id] = m.label; });
+      $('run-report').hidden = !run.reportUrl;
+      if (run.reportUrl) $('run-report').href = reportPage(run.runId);
+      $('run-report').textContent = run.summary.length > 1 ? '查看模型对比报告' : '查看测试报告';
       $('sum-body').innerHTML = run.summary.map(function (s) {
-        return '<tr><td>' + esc(labelById[s.modelId] || s.modelId) + '</td>' +
+        return '<tr><td>' + esc(modelName(s.modelId)) + '</td>' +
           '<td class="num"><span class="score">' + (s.score * 100).toFixed(1) + '</span>%</td>' +
-          '<td class="num">' + s.passed + ' / ' + s.total + '</td>' +
-          '<td><a class="btn btn-sm" style="text-decoration:none" target="_blank" rel="noopener" href="/runs/' + esc(run.runId) + '/report.html">全量报告</a></td></tr>';
+          '<td class="num">' + s.passed + ' / ' + s.total + '</td></tr>';
       }).join('');
-      $('files').innerHTML = (run.files || []).map(function (f) {
-        if (/全量报告/.test(f.label)) return '';
-        return '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + esc(f.label) + '</a>';
-      }).join('');
+      $('files').innerHTML = (run.files || []).filter(function (f) {
+        return f.url.endsWith('/analysis.json');
+      }).map(function (f) { return '<a href="' + esc(f.url) + '" download>下载得分数据</a>'; }).join('');
       if (run.stopped) {
         $('run-error').hidden = false;
-        $('run-error').textContent = run.error || '已停止：报告只包含已完成的题目。';
+        $('run-error').textContent = run.error ? explain(run.error) : '' || '测试已停止，报告中保留了已完成的回答。';
       }
     } else {
       $('summary').hidden = true;
@@ -418,7 +470,10 @@
       if (run.status !== 'running' && pollTimer) {
         clearInterval(pollTimer);
         pollTimer = null;
-        refreshState().then(function () { renderRun(run); });
+        refreshState().then(function () {
+          renderRun(run);
+          if (document.body.dataset.activeView === 'reports') window.Admin.refreshView();
+        });
       }
     }).catch(function () { /* 忽略轮询抖动 */ }).finally(function () { pollInFlight = false; });
   }
@@ -430,6 +485,29 @@
   }
 
   /* ---------------- 数据加载 ---------------- */
+  function renderProfileOptions() {
+    var select = $('r-profile'), current = select.value;
+    var group = $('custom-profiles');
+    if (!group) {
+      group = document.createElement('optgroup');
+      group.id = 'custom-profiles';
+      group.label = '导入的题集';
+      select.appendChild(group);
+    }
+    var custom = ((state && state.taskSets) || []).filter(function (set) { return !set.builtin; });
+    group.replaceChildren();
+    custom.forEach(function (set) {
+      var option = document.createElement('option');
+      option.value = set.profile;
+      option.textContent = set.name + ' · 自定义题集';
+      group.appendChild(option);
+    });
+    if (!custom.length) group.remove();
+    else if (!group.parentNode) select.appendChild(group);
+    var values = Array.from(select.options).map(function (option) { return option.value; });
+    select.value = values.indexOf(current) >= 0 ? current : 'full';
+  }
+
   function refreshState() {
     return api('/api/state').then(function (s) {
       state = s;
@@ -441,11 +519,13 @@
       var dimensionMax = Math.max(1, ...s.dimensions.map(function (d) { return s.tasks.byDimension[d.label] || 0; }));
       $('dimension-overview').innerHTML = s.dimensions.map(function (d) {
         var count = s.tasks.byDimension[d.label] || 0;
-        return '<div class="dimension-row"><div class="dimension-label"><span>' + esc(d.label) + '</span><span>' + count + ' 题</span></div><div class="dimension-track"><i style="width:' + (count / dimensionMax * 100) + '%"></i></div></div>';
+        return '<div class="dimension-row"><div class="dimension-label"><span>' + esc(abilityNames[d.id] || d.label) + '</span><span>' + count + ' 题</span></div><div class="dimension-track"><i style="width:' + (count / dimensionMax * 100) + '%"></i></div></div>';
       }).join('');
       renderModels(s.models);
       if (!$('run-dims').children.length) renderDims(s.dimensions);
+      renderProfileOptions();
       initializeDraft();
+      if (draftReady) updateEstimate();
       loadHistory();
       loadOverview();
       loadPresets();
@@ -498,18 +578,17 @@
 
   function historyTable(runs, compact, total) {
     if (!runs.length) return '<div class="empty">' + (total ? '没有匹配的测试记录，请调整搜索或数据筛选。' : '还没有测试记录。<br><a class="btn btn-primary" style="margin-top:16px" href="/#experiment">创建第一次测试</a>') + '</div>';
-    var profiles = { full: '完整评测', quick: '快速检查', challenge: '应用挑战', project: '项目修复', holdout: '独立留出' };
-    return '<table class="' + (compact ? 'dashboard-table' : 'history-table') + '"><thead><tr><th>运行时间 / 编号</th><th>测试方案</th><th>模型表现</th>' + (compact ? '' : '<th>数据类型</th>') + '<th>操作</th></tr></thead><tbody>' + runs.map(function (run) {
+    return '<table class="' + (compact ? 'dashboard-table' : 'history-table') + '"><thead><tr><th>测试时间和编号</th><th>测试方案</th><th>模型表现</th>' + (compact ? '' : '<th>数据类型</th>') + '<th>操作</th></tr></thead><tbody>' + runs.map(function (run) {
       var title = new Date(run.startedAt).toLocaleString('zh-CN', { hour12: false });
       var models = (run.models || []).map(function (m) { return '<span><b>' + esc(m.label) + '</b><em>' + (Number.isFinite(m.score) ? (m.score * 100).toFixed(1) + '%' : '—') + '</em></span>'; }).join('');
       var mock = '<span class="status-badge ' + (run.mock ? 'warning' : 'info') + '">' + (run.mock ? '含模拟数据' : '实测数据') + '</span>';
       var seedText = run.seeds ? run.seeds.join(', ') : run.seed;
       return '<tr><td><strong>' + esc(title) + '</strong><small class="table-id">' + esc(run.runId) + '</small></td>' +
-        '<td><strong>' + esc(profiles[run.profile] || run.profile) + '</strong><small>' + esc(run.tasks) + ' 题 × ' + esc(run.repeat) + ' 次采样</small>' + (compact ? (run.mock ? '<small>' + mock + '</small>' : '') : '<small>种子 ' + esc(seedText) + '</small>') + '</td>' +
+        '<td><strong>' + esc(window.testProfileName(run.profile)) + '</strong><small>' + esc(run.tasks) + ' 题 × ' + esc(run.repeat) + ' 次回答</small>' + (compact ? (run.mock ? '<small>' + mock + '</small>' : '') : '<small>题目版本 ' + esc(seedText) + '</small>') + '</td>' +
         '<td><div class="table-models">' + models + '</div></td>' + (compact ? '' : '<td>' + mock + '</td>') +
-        '<td><div class="row-actions">' + (run.reportUrl ? '<a class="btn btn-sm btn-text" href="' + esc(run.reportUrl) + '" target="_blank" rel="noopener">查看报告</a>' : '<span class="note">报告未生成</span>') +
-        (!compact && run.logUrl ? '<a class="btn btn-sm btn-text" href="' + esc(run.logUrl) + '" download>下载日志</a>' : '') +
-        '<button class="btn btn-sm btn-text" type="button" data-clone-run="' + esc(run.runId) + '">复制为新测试</button></div></td></tr>';
+        '<td><div class="row-actions">' + (run.reportUrl ? '<a class="btn btn-sm btn-text" href="' + esc(reportPage(run.runId)) + '">查看报告</a>' : '<span class="note">报告未生成</span>') +
+        (!compact && run.logUrl ? '<a class="btn btn-sm btn-text" href="' + esc(run.logUrl) + '" download>下载过程记录</a>' : '') +
+        '<button class="btn btn-sm btn-text" type="button" data-clone-run="' + esc(run.runId) + '">用相同设置再测</button></div></td></tr>';
     }).join('') + '</tbody></table>';
   }
 
@@ -530,9 +609,9 @@
     button.disabled = true;
     api('/api/runs/' + encodeURIComponent(button.dataset.cloneRun) + '/plan').then(function (data) {
       if (request !== planAction) return;
-      planWarnings = data.warnings || []; applyPlan(data.plan);
+      planWarnings = (data.warnings || []).map(explain); applyPlan(data.plan);
       $('preset-select').value = ''; $('preset-name').value = ''; presetButtons();
-      $('preset-message').textContent = '已复制运行 ' + button.dataset.cloneRun + '，可修改参数或保存为模板。';
+      $('preset-message').textContent = '已复制测试 ' + button.dataset.cloneRun + '，可修改设置或保存为模板。';
       window.Admin.navigate('experiment');
     }).catch(function (e) {
       if (request !== planAction) return;
@@ -556,14 +635,14 @@
   function updateKeyHint() {
     var p = $('f-provider').value;
     $('apikey-hint').innerHTML = p === 'ollama' || p === 'mock'
-      ? '该协议不需要 Key'
-      : '留空表示不修改已保存的 Key；也可以填 <code>${ENV_VAR}</code> 引用环境变量';
+      ? '这个模型不需要密钥'
+      : '由服务商提供。编辑时留空会保留原密钥。';
   }
 
   function clearModelPicker() {
     $('model-picker').hidden = true;
     $('model-picker').innerHTML = '<option value="">选择已加载的模型…</option>';
-    $('discover-hint').textContent = '点「拉取列表」从供应商读取可用模型名';
+    $('discover-hint').textContent = '点击「获取列表」可以从服务商提供的模型中选择。';
   }
 
   function openForm(model) {
@@ -647,12 +726,12 @@
     if (!payload.model) { $('test-msg').className = 'msg err'; $('test-msg').textContent = '请填写模型名'; return; }
     if (editingId) payload.id = editingId;
     $('test-msg').className = 'msg';
-    $('test-msg').textContent = '正在试连…';
+    $('test-msg').textContent = '正在检查连接…';
     api('/api/probe', 'POST', payload).then(function (r) {
       $('test-msg').className = 'msg ' + (r.ok ? 'ok' : 'err');
       $('test-msg').textContent = r.ok
         ? ('✓ 可用 · ' + r.latencyMs + 'ms · 返回：' + r.sample)
-        : ('✗ ' + r.error);
+        : ('✗ ' + explain(r.error));
     }).catch(function (e) {
       $('test-msg').className = 'msg err';
       $('test-msg').textContent = e.message;
@@ -665,8 +744,8 @@
     $('model-picker').hidden = true;
     $('discover-hint').textContent = '正在读取…';
     api('/api/discover', 'POST', payload).then(function (r) {
-      if (r.error) { $('discover-hint').textContent = '读取失败：' + r.error; return; }
-      if (!r.models.length) { $('discover-hint').textContent = '该供应商没有返回模型列表'; return; }
+      if (r.error) { $('discover-hint').textContent = '读取失败：' + explain(r.error); return; }
+      if (!r.models.length) { $('discover-hint').textContent = '服务商没有提供可选模型'; return; }
       var picker = $('model-picker');
       picker.innerHTML = '<option value="">选择已加载的模型…</option>' + r.models.map(function (m) {
         return '<option value="' + esc(m) + '">' + esc(m) + '</option>';
@@ -699,12 +778,12 @@
 
     if (act === 'test') {
       var slot = document.querySelector('[data-probe="' + id + '"]');
-      if (slot) { slot.className = 'probe'; slot.textContent = '正在试连…'; }
+      if (slot) { slot.className = 'probe'; slot.textContent = '正在检查连接…'; }
       api('/api/probe', 'POST', { id: id, provider: model.provider, model: model.model, baseUrl: model.baseUrl })
         .then(function (r) {
           if (!slot) return;
           slot.className = 'probe ' + (r.ok ? 'ok' : 'err');
-          slot.textContent = r.ok ? ('✓ 可用 · ' + r.latencyMs + 'ms · ' + r.sample) : ('✗ ' + r.error);
+          slot.textContent = r.ok ? ('✓ 可用 · ' + r.latencyMs + 'ms · ' + r.sample) : ('✗ ' + explain(r.error));
         });
     }
   });
@@ -717,8 +796,21 @@
   });
   $('run-dims').addEventListener('change', updateEstimate);
   $('r-profile').addEventListener('change', function () {
-    var hints = { project: '独立的小型多文件仓库修复任务，以不可修改的测试判分；目前覆盖编码能力，不代表完整大型仓库开发。', holdout: '独立于日常题的五维新场景。建议在调参结束后使用；这是公开本地留出题，不能保证从未出现在模型训练数据中。', full: '覆盖全部题型。适合建立能力基线，再更换种子复测。', quick: '每个维度 2 题。适合验证配置和协议，题量较少，不能据此做全面能力排名。', challenge: '聚焦困难题与应用场景，用于观察复杂约束、边界处理和多步执行。' };
-    $('profile-hint').textContent = hints[this.value];
+    var hints = {
+      project: '让模型在一个小程序里找出并修复错误。此方案只测试写代码。',
+      holdout: '用一组不同于日常测试的题，看看换个场景后模型表现如何。',
+      business: '用模拟的合同、账单、审批和付款场景测试模型，不会真的付款。',
+      full: '先做一轮日常测试，了解模型擅长哪些题。',
+      quick: '每类只做两道题，适合先试一试。',
+      challenge: '用更难的题，看看模型能否兼顾多个要求、处理例外情况。'
+    };
+    var value = this.value;
+    if (value.indexOf('custom:') === 0) {
+      var set = ((state && state.taskSets) || []).find(function (item) { return item.profile === value; });
+      $('profile-hint').textContent = set ? '使用导入的题集「' + set.name + '」，共 ' + set.taskCount + ' 道题。' : '请选择题集。';
+    } else {
+      $('profile-hint').textContent = hints[value] || '';
+    }
     updateEstimate();
   });
   $('experiment').addEventListener('input', function (event) {
@@ -728,6 +820,7 @@
     }
   });
   $('r-profile').addEventListener('change', function () { saveDraft(); });
+  window.addEventListener('task-sets-changed', function () { if (state) refreshState().catch(function () {}); });
 
   $('run-btn').addEventListener('click', function () {
     if (isRunning || isStarting) return;
@@ -742,14 +835,14 @@
     $('summary').hidden = true;
     $('feed').innerHTML = '';
     api('/api/preflight', 'POST', body).then(function (check) {
-      var text = check.samples + ' 次计划采样。';
+      var text = check.samples + ' 次回答。';
       var est = check.costEstimate;
       if (est) {
-        if (est.priced && est.currency) text += ' 粗估费用 ' + est.currency + ' ' + Number(est.totalEstimatedCost).toFixed(4) + '（按输出上限 ' + est.currency + ' ' + Number(est.totalUpperBoundCost).toFixed(4) + '）。';
-        else text += ' 部分或全部模型未配置单价，无法估算费用。';
+        if (est.priced && est.currency) text += ' 粗估费用 ' + est.currency + ' ' + Number(est.totalEstimatedCost).toFixed(4) + '（按最长回答估算 ' + est.currency + ' ' + Number(est.totalUpperBoundCost).toFixed(4) + '）。';
+        else text += ' 缺少模型价格或使用的货币不同，暂时无法估算费用。';
         if (est.budget) text += ' 费用上限 ' + est.budget.currency + ' ' + esc(String(est.budget.maxCost)) + '。';
       }
-      $('preflight-status').textContent = text + ((check.warnings && check.warnings.length) ? check.warnings.join('；') : '运行前检查通过');
+      $('preflight-status').textContent = text + ((check.warnings && check.warnings.length) ? check.warnings.map(explain).join(' ') : '开始前的检查已通过');
       return api('/api/run', 'POST', body);
     }).then(function () {
       isStarting = false;

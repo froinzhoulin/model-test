@@ -2,6 +2,7 @@ import { validateBudget } from '../budget.ts'
 import type { RunConfig, RunConfigSnapshot, Dimension } from '../types.ts'
 import { DIMENSIONS } from '../types.ts'
 import { selectTasks } from '../tasks/index.ts'
+import { isKnownProfile, selectTasksForProfile, type StoredTaskSet } from '../taskSets.ts'
 
 /** 只含模型引用与运行参数；不复制密钥、端点或供应商私有参数。 */
 export interface TestPlan extends Omit<RunConfig, 'models' | 'outputDir'> {
@@ -23,7 +24,7 @@ function stringList(value: unknown, label: string, limit: number): string[] {
 }
 
 /** 模板、预检与启动共用校验，按白名单构造可持久化的计划。 */
-export function normalizePlan(input: Record<string, unknown>, defaults: Omit<RunConfig, 'models'> = {}): TestPlan {
+export function normalizePlan(input: Record<string, unknown>, defaults: Omit<RunConfig, 'models'> = {}, customTaskSets: StoredTaskSet[] = []): TestPlan {
   const number = (key: keyof TestPlan, fallback?: number): number | undefined => {
     const value = input[key] === undefined ? defaults[key as keyof typeof defaults] ?? fallback : input[key]
     if (value === undefined) return undefined
@@ -46,7 +47,7 @@ export function normalizePlan(input: Record<string, unknown>, defaults: Omit<Run
     providerConcurrency: number('providerConcurrency'),
     maxCost: number('maxCost'),
   }
-  if (!['full', 'quick', 'challenge', 'holdout', 'project'].includes(plan.profile!)) throw Error('未知评测方案')
+  if (!isKnownProfile(plan.profile, customTaskSets)) throw Error('未知评测方案或题集不存在')
   if (!Number.isSafeInteger(plan.seed)) throw Error('种子必须是整数')
   if (plan.temperature !== undefined && (plan.temperature < 0 || plan.temperature > 2)) throw Error('温度必须为 0–2 的数字')
   // 控制台的测试范围以页面为准，不能悄悄继承 CLI 配置里的题目或多种子筛选。
@@ -63,7 +64,7 @@ export function normalizePlan(input: Record<string, unknown>, defaults: Omit<Run
   const taskIds = input.taskIds
   if (taskIds !== undefined) plan.taskIds = stringList(taskIds, '指定题目', 1000)
   validateBudget({ ...plan, models: [] })
-  const tasks = selectTasks(plan)
+  const tasks = selectTasksForProfile(plan, customTaskSets)
   if (!tasks.length) throw Error('筛选后没有题目')
   if (plan.taskIds) {
     const scoped = plan.profile === 'quick' ? selectTasks({ ...plan, profile: 'full' }) : tasks
@@ -77,7 +78,7 @@ export function presetName(value: unknown): string {
   return value.trim()
 }
 
-export function planFromSnapshot(config: RunConfigSnapshot): TestPlan {
+export function planFromSnapshot(config: RunConfigSnapshot, customTaskSets: StoredTaskSet[] = []): TestPlan {
   return normalizePlan({
     modelIds: config.models.map(m => m.id),
     profile: config.profile,
@@ -94,5 +95,5 @@ export function planFromSnapshot(config: RunConfigSnapshot): TestPlan {
     maxRetries: config.maxRetries,
     providerConcurrency: config.providerConcurrency,
     maxCost: config.maxCost,
-  })
+  }, {}, customTaskSets)
 }

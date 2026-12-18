@@ -1,7 +1,8 @@
 import { projectTasks } from './projects.ts'
 import { extraProjectTasks } from './projectExtra.ts'
 import { buildHoldoutTasks } from './holdout.ts'
-import type { Dimension } from '../types.ts'
+import { buildBusinessTasks } from './business.ts'
+import type { Dimension, RunProfile } from '../types.ts'
 import { DIMENSIONS, DIMENSION_LABELS } from '../types.ts'
 import { codingTasks } from './coding.ts'
 import { buildAppliedTasks } from './applied.ts'
@@ -41,7 +42,7 @@ export function buildTasks(seed: number = DEFAULT_SEED): Task[] {
 export const ALL_TASKS: Task[] = buildTasks(DEFAULT_SEED)
 
 export interface SelectOptions {
-  profile?: 'full' | 'quick' | 'challenge' | 'holdout' | 'project'
+  profile?: RunProfile
   dimensions?: Dimension[]
   taskIds?: string[]
   /** 换种子即换一套参数化难题。 */
@@ -55,7 +56,15 @@ export function selectTasks(options: SelectOptions = {}): Task[] {
     if(!Array.isArray(options.seeds)||!options.seeds.length||options.seeds.length>10||options.seeds.some(s=>!Number.isSafeInteger(s))||new Set(options.seeds).size!==options.seeds.length)throw new Error('种子列表须包含 1–10 个不重复整数')
     return options.seeds.flatMap((seed,index)=>selectTasks({...options,seeds:undefined,seed}).filter(t=>index===0||t.seeded).map(t=>t.seeded?{...t,id:t.id+'@'+seed,familyId:t.id,variantSeed:seed}:t))
   }
-  let tasks = options.profile === 'project' ? [...projectTasks, ...extraProjectTasks] : options.profile === 'holdout' ? buildHoldoutTasks(options.seed ?? DEFAULT_SEED) : options.seed !== undefined && options.seed !== DEFAULT_SEED ? buildTasks(options.seed) : ALL_TASKS
+  let tasks = options.profile === 'project'
+    ? [...projectTasks, ...extraProjectTasks]
+    : options.profile === 'holdout'
+      ? buildHoldoutTasks(options.seed ?? DEFAULT_SEED)
+      : options.profile === 'business'
+        ? buildBusinessTasks(options.seed ?? DEFAULT_SEED)
+        : options.seed !== undefined && options.seed !== DEFAULT_SEED
+          ? buildTasks(options.seed)
+          : ALL_TASKS
   if (options.dimensions?.length) {
     const wanted = new Set(options.dimensions)
     tasks = tasks.filter((t) => wanted.has(t.dimension))
@@ -67,6 +76,17 @@ export function selectTasks(options: SelectOptions = {}): Task[] {
   if (options.profile === 'challenge') tasks = tasks.filter((t) => t.difficulty === 3 || t.id.startsWith('app-'))
   if (options.profile === 'quick') tasks = DIMENSIONS.flatMap((d) => tasks.filter((t) => t.dimension === d).slice(0, 2))
   return tasks
+}
+
+/** 当前公开入口能直接选择的全部题目，用于 CLI 校验显式 --tasks。 */
+export function allProfileTasks(seed: number = DEFAULT_SEED): Task[] {
+  return [
+    ...ALL_TASKS,
+    ...projectTasks,
+    ...extraProjectTasks,
+    ...buildHoldoutTasks(seed),
+    ...buildBusinessTasks(seed),
+  ]
 }
 
 /** 校验题集自身的一致性。 */
@@ -84,7 +104,7 @@ export function validateTaskSet(tasks: Task[] = ALL_TASKS): string[] {
     if (!t.prompt && !t.messages) errors.push(`${t.id} 缺少 prompt 与 messages`)
     if (typeof t.check !== 'function') errors.push(`${t.id} 缺少 check`)
     if (t.difficulty < 1 || t.difficulty > 3) errors.push(`${t.id} 的 difficulty 非法: ${t.difficulty}`)
-    if (!t.mock?.length) errors.push(`${t.id} 缺少 mock 脚本（离线自测需要）`)
+    if (!t.mock?.length && t.source !== 'imported') errors.push(`${t.id} 缺少 mock 脚本（离线自测需要）`)
   }
 
   return errors

@@ -61,6 +61,8 @@ export interface Task {
   seeded?: boolean
   /** 判定函数。 */
   check: (ctx: CheckContext) => CheckOutcome | Promise<CheckOutcome>
+  /** 题目来源：内置题集或控制台导入的自定义题集。 */
+  source?: 'builtin' | 'imported'
   /** mock provider 的脚本化回复，用于离线自测。 */
   mock?: Array<{ assistant: string; toolCalls?: ToolCall[] }>
 }

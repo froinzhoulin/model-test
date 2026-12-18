@@ -33,7 +33,7 @@ test('选型页：覆盖不足的模型不参与排名，权重可见', async ()
   )
   await new Promise(resolve => setTimeout(resolve, 0))
   const rows = elements.get('rows')!.innerHTML
-  assert.match(rows, /partial[\s\S]*?证据不足/)
+  assert.match(rows, /partial[\s\S]*?数据不足/)
   assert.match(rows, /complete[\s\S]*?80\.0/)
   assert.match(elements.get('weight-note')!.textContent, /能力 100\.0%/)
 })

@@ -22,7 +22,8 @@ export function historyQuery(params: URLSearchParams) {
   if (!['', 'real', 'mock'].includes(source)) throw Error('未知的数据类型')
   const selected = (params.get('selected') || '').split(',').filter(Boolean)
   if (selected.length > 2 || selected.some(id => !/^\d{8}-\d{6}(?:-\d+)?$/.test(id))) throw Error('无效的已选运行编号')
-  return { selected, page: integer('page', 1, 1_000_000), pageSize: integer('pageSize', 12, 100),
+  return { selected, reportsOnly: params.get('reportsOnly') === '1',
+    page: integer('page', 1, 1_000_000), pageSize: integer('pageSize', 12, 100),
     q: (params.get('q') || '').trim().toLowerCase().slice(0, 200), model: params.get('model') || '', source, from, to }
 }
 
@@ -71,7 +72,10 @@ export function createRunHistory() {
     summaries.sort((a, b) => b.runId.localeCompare(a.runId, undefined, { numeric: true }))
     const models = new Map<string, string>()
     for (const run of summaries) for (const m of run.models) if (!models.has(m.id)) models.set(m.id, m.label)
-    const filtered = summaries.filter(run => {
+    const available = query.reportsOnly
+      ? summaries.filter(run => existsSync(path.join(root, run.runId, 'report.html')))
+      : summaries
+    const filtered = available.filter(run => {
       const started = new Date(run.startedAt)
       const day = `${started.getFullYear()}-${String(started.getMonth() + 1).padStart(2, '0')}-${String(started.getDate()).padStart(2, '0')}`
       return (!query.q || [run.runId, ...run.models.flatMap(m => [m.id, m.label])].join(' ').toLowerCase().includes(query.q)) &&
@@ -84,7 +88,7 @@ export function createRunHistory() {
       logUrl: existsSync(path.join(root, run.runId, 'events.jsonl')) ? `/runs/${run.runId}/events.jsonl` : null,
       reportUrl: existsSync(path.join(root, run.runId, 'report.html')) ? `/runs/${run.runId}/report.html` : null }))
     return { runs, total, allTotal: summaries.length, page, pages, pageSize: query.pageSize,
-      selectedRuns: summaries.filter(run => query.selected.includes(run.runId)),
+      selectedRuns: available.filter(run => query.selected.includes(run.runId)),
       models: Array.from(models, ([id, label]) => ({ id, label })) }
   }
 }

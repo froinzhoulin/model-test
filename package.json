@@ -8,7 +8,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "test": "node --test --test-isolation=none tests/engine.test.ts tests/adversarial.test.ts tests/grader.test.ts tests/hard.test.ts tests/repeat.test.ts tests/providers.test.ts tests/report-dom.test.ts tests/console.test.ts tests/console-ui.test.ts tests/analysis.test.ts tests/applied.test.ts tests/audit-fixes.test.ts tests/trust.test.ts tests/round-two.test.ts tests/round-three.test.ts tests/grader-audit.test.ts tests/selection-page.test.ts tests/review-audit.test.ts tests/trace.test.ts tests/report-review-ui.test.ts tests/python-wasi.test.ts tests/cleanup.test.ts tests/security-resources.test.ts tests/protocol-cost.test.ts tests/advanced.test.ts",
+    "test": "node --test --test-isolation=none tests/engine.test.ts tests/adversarial.test.ts tests/grader.test.ts tests/hard.test.ts tests/repeat.test.ts tests/providers.test.ts tests/report-dom.test.ts tests/console.test.ts tests/console-ui.test.ts tests/analysis.test.ts tests/applied.test.ts tests/audit-fixes.test.ts tests/trust.test.ts tests/round-two.test.ts tests/round-three.test.ts tests/grader-audit.test.ts tests/selection-page.test.ts tests/review-audit.test.ts tests/trace.test.ts tests/report-review-ui.test.ts tests/python-wasi.test.ts tests/cleanup.test.ts tests/security-resources.test.ts tests/protocol-cost.test.ts tests/advanced.test.ts tests/upgrades.test.ts tests/task-sets.test.ts",
     "smoke": "node src/cli.ts run --config config/models.mock.json",
     "demo": "node src/cli.ts run --config config/models.demo.json",
     "init": "node src/cli.ts init",
@@ -23,7 +23,8 @@
     "setup:python": "node scripts/setup-python-wasi.ts",
     "regress": "node src/cli.ts regress",
     "cleanup": "node scripts/cleanup.ts",
-    "audit:graders": "node --test tests/grader-audit.test.ts"
+    "audit:graders": "node --test tests/grader-audit.test.ts",
+    "gate:graders": "node scripts/grader-gate.ts"
   },
   "bin": {
     "model-test": "./src/cli.ts"

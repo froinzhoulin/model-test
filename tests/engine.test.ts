@@ -203,9 +203,9 @@ test('端到端：参考实现应全部通过，并生成结构完整的报告',
   assert.equal(inlineScripts.length, 2, '报告脚本数量异常')
   for (const script of inlineScripts) assert.doesNotThrow(() => new Function(script[1]), '报告脚本语法错误')
 
-  // 区块顺序与完整性
+  // 区块顺序与完整性（单模型报告不展示多模型区分度区块）
   const sectionIds = [...html.matchAll(/<section id="([a-z]+)"/g)].map((m) => m[1])
-  assert.deepEqual(sectionIds, ['matrix', 'discrimination', 'rank', 'charts'])
+  assert.deepEqual(sectionIds, ['rank', 'charts', 'matrix'])
 
   // 视图：概览 + 每个模型一份
   const viewIds = [...html.matchAll(/<div class="view" id="([^"]+)"/g)].map((m) => m[1])

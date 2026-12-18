@@ -135,7 +135,7 @@ export class AnthropicClient implements ChatClient {
           signal: req.signal,
           onHttpAttempt: req.onHttpAttempt,
           timeoutMs: this.cfg.timeoutMs ?? 90_000,
-          maxRetries: this.cfg.maxRetries ?? 2,
+          maxRetries: req.costControl?.remainingRetries() ?? this.cfg.maxRetries ?? 2,
           maxConcurrent: this.cfg.providerConcurrency,
         })) as typeof json
         break

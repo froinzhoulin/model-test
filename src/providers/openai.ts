@@ -104,6 +104,7 @@ export class OpenAICompatibleClient implements ChatClient {
     if (req.temperature !== undefined && !this.unsupported.has('temperature')) body.temperature = req.temperature
     if (req.maxTokens !== undefined) {
       if (this.unsupported.has('max_tokens') && this.unsupported.has('max_completion_tokens')) {
+        if (req.costControl) throw new ProviderError('模型接口拒绝输出上限参数，费用控制已阻止无上限重试', 400)
         delete body.max_tokens
         delete body.max_completion_tokens
       } else {
@@ -128,7 +129,7 @@ export class OpenAICompatibleClient implements ChatClient {
           signal: req.signal,
           onHttpAttempt: req.onHttpAttempt,
           timeoutMs: this.cfg.timeoutMs ?? 60_000,
-          maxRetries: this.cfg.maxRetries ?? 2,
+          maxRetries: req.costControl?.remainingRetries() ?? this.cfg.maxRetries ?? 2,
           maxConcurrent: this.cfg.providerConcurrency,
         })
         break

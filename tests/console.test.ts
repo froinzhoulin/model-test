@@ -257,7 +257,7 @@ test('控制台：从网页发起评测并产出可访问的报告', async () =>
     const reviewUrl = `${ctx.base}/api/runs/${payload.runId}/reviews`
     const selectionPage = await fetch(`${ctx.base}/selection`)
     assert.equal(selectionPage.status, 200)
-    assert.ok((await selectionPage.text()).includes('评分权重'))
+    assert.ok((await selectionPage.text()).includes('你更看重什么'))
     const selection = await json(await fetch(`${ctx.base}/api/runs/${payload.runId}/selection`))
     assert.equal(selection.status, 200)
     assert.equal(selection.body.models.length, 2)
@@ -287,11 +287,11 @@ test('控制台：从网页发起评测并产出可访问的报告', async () =>
     assert.equal(audit.body.summary.comparable, 1)
     assert.ok(html.includes('模型能力评测台'), '报告内容正确')
 
-    // 单模型报告也应可访问
-    const single = payload.files.find((f: any) => /弱模型/.test(f.label))
-    assert.ok(single, '应生成单模型报告')
-    const one = await fetch(`${ctx.base}${single.url}`)
-    assert.equal(one.status, 200)
+    // 所有模型的结果都在同一份报告中，不再拆分单模型报告
+    const reportFiles = payload.files.filter((f: any) => f.url.endsWith('.html'))
+    assert.equal(reportFiles.length, 1, '只应生成一份完整报告')
+    assert.equal(reportFiles[0].url, payload.reportUrl)
+    assert.ok(html.includes('弱模型'), '完整报告应包含全部模型的结果')
   } finally {
     await ctx.close()
     await rm(ctx.dir, { recursive: true, force: true })

@@ -1,19 +1,23 @@
 (function () {
   'use strict';
   var pages = {
-    overview: ['测试概览', '查看模型接入、题集覆盖与最近的测试结果。'],
-    models: ['模型管理', '集中管理模型连接、访问密钥与调用费用。'],
-    experiment: ['新建测试', '选择模型和题集，设置采样次数与运行预算。'],
-    activity: ['运行监控', '跟踪每轮请求、工具调用、推理说明和判分结果。'],
-    history: ['运行记录', '查看已保存的测试报告，下载执行日志。'],
-    selection: ['模型选型', '按使用场景比较能力、稳定性、延迟与成本。'],
-    compare: ['回归比较', '对照基线与新运行，定位改善和退步的题目。']
+    overview: ['测试概览', '查看已添加的模型、可测的题目和最近的测试结果。'],
+    models: ['模型管理', '添加模型、检查连接，填写服务商的价格。'],
+    tasksets: ['题集管理', '查看内置和导入的测试题集，阅读每道题的具体内容，或导入自己的题集。'],
+    experiment: ['新建测试', '选好模型和题目，设置每道题要回答几次。'],
+    activity: ['测试进度', '查看答题过程和得分。测试结束后，可在这里打开报告。'],
+    reports: ['测试报告', '每次测试保存一份报告。从报告列表选择一次测试，查看得分和每道题的回答。'],
+    history: ['测试记录', '查找以前的测试、查看报告，或用相同的设置再测一次。'],
+    selection: ['挑选模型', '按你的使用需求，比较答题表现、稳定性、速度和费用。'],
+    compare: ['对比两次测试', '查看同一个模型在哪些题上进步或退步了。']
   };
   var paths = {
     overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
     models: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',
+    tasksets: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/>',
     experiment: '<path d="M9 3h6M10 3v6l-6 10a1.4 1.4 0 0 0 1.2 2h13.6a1.4 1.4 0 0 0 1.2-2L14 9V3M8 14h8"/><path d="M10 18h.01M14 16h.01"/>',
     activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+    reports: '<path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10zM13 3v7h7M8 17v-3m4 3v-5m4 5v-2"/>',
     history: '<rect x="4" y="4" width="16" height="17" rx="2"/><path d="M8 2v4m8-4v4M4 9h16M8 13h8m-8 4h5"/>',
     selection: '<path d="M4 20V10m8 10V4m8 16v-7M2 20h20"/>',
     compare: '<path d="M5 3v12a4 4 0 0 0 4 4h9M15 16l3 3-3 3M19 3v6a4 4 0 0 1-4 4H9"/><circle cx="5" cy="3" r="1"/><circle cx="19" cy="3" r="1"/>',
@@ -57,7 +61,7 @@
         '</div>' +
         '<button type="button" class="icon-button theme-toggle" id="theme-toggle" title="切换浅色/深色模式" aria-label="切换浅色或深色模式">' + icon('moon') + '</button>' +
       '</div>' +
-      '<span class="environment-tag">' + icon('server') + '本地环境</span>' +
+      '<span class="environment-tag">' + icon('server') + '在本机运行</span>' +
       '<a class="service-status" href="/#activity"><i class="dot off" id="statusdot"></i><span id="statuslabel">就绪</span></a>' +
     '</div></header>';
   mainArea.appendChild(main);
@@ -66,9 +70,9 @@
     '<div class="ambient-orb ambient-orb-2" aria-hidden="true"></div>' +
     '<a class="skip-link" href="#main-content">跳到主内容</a>' +
     '<aside class="sidebar" id="app-sidebar" aria-label="主导航"><a class="brand" href="/#overview" aria-label="模型测试系统，返回测试概览"><span class="brand-icon">' + icon('lab') + '</span><span class="brand-copy"><b>模型测试系统</b><small>Model Test Lab</small></span></a>' +
-    '<nav><p class="nav-group">测试工作区</p>' + navItem('overview', '/#overview') + navItem('models', '/#models') + navItem('experiment', '/#experiment') + navItem('activity', '/#activity') + navItem('history', '/#history') +
-    '<p class="nav-group">分析与决策</p>' + navItem('selection', '/selection') + navItem('compare', '/compare') + '</nav>' +
-    '<div class="sidebar-bottom"><div class="local-status"><span class="local-icon">' + icon('folder') + '</span><span class="nav-label"><b>本地工作空间</b><small>报告保存在本机</small></span></div><button id="nav-collapse" class="nav-collapse" type="button" aria-label="折叠或展开侧边栏">' + icon('collapse') + '<span class="nav-label">收起导航</span></button></div></aside>' +
+    '<nav><p class="nav-group">测试工作区</p>' + navItem('overview', '/#overview') + navItem('models', '/#models') + navItem('tasksets', '/#tasksets') + navItem('experiment', '/#experiment') + navItem('activity', '/#activity') + navItem('reports', '/reports') + navItem('history', '/#history') +
+    '<p class="nav-group">选择与对比</p>' + navItem('selection', '/selection') + navItem('compare', '/compare') + '</nav>' +
+    '<div class="sidebar-bottom"><div class="local-status"><span class="local-icon">' + icon('folder') + '</span><span class="nav-label"><b>本机存储</b><small>报告保存在本机</small></span></div><button id="nav-collapse" class="nav-collapse" type="button" aria-label="折叠或展开侧边栏">' + icon('collapse') + '<span class="nav-label">收起导航</span></button></div></aside>' +
     '<button class="nav-backdrop" id="nav-backdrop" type="button" aria-label="关闭导航" hidden></button>');
 
   // Dual-axis theming: Appearance Mode (light/dark) x Ambient Accent (indigo/emerald/violet)
@@ -165,7 +169,9 @@
   });
 
   function viewForUrl(url) {
-    if (url.origin !== location.origin || url.search) return null;
+    if (url.origin !== location.origin) return null;
+    if (url.pathname === '/reports') return 'reports';
+    if (url.search) return null;
     if (url.pathname === '/selection') return 'selection';
     if (url.pathname === '/compare') return 'compare';
     if (url.pathname !== '/' && url.pathname !== '/index.html') return null;
@@ -173,9 +179,12 @@
     return Object.hasOwn(pages, id) ? id : null;
   }
 
+  var activeReport = '';
   function route(focus) {
     var id = viewForUrl(new URL(location.href)) || 'overview';
-    var changed = id !== activeView;
+    var report = id === 'reports' ? location.search : '';
+    var changed = id !== activeView || report !== activeReport;
+    activeReport = report;
     if (activeView && changed) viewScroll[activeView] = window.scrollY;
     activeView = id;
     main.querySelectorAll('[data-view]').forEach(function (view) { view.hidden = view.dataset.view !== id; });
@@ -198,8 +207,8 @@
   }
 
   function navigate(url) {
-    if (viewForUrl(url) !== activeView) {
-      history.pushState(null, '', url.pathname + url.hash);
+    if (viewForUrl(url) !== activeView || url.search !== location.search) {
+      history.pushState(null, '', url.pathname + url.search + url.hash);
       route(true);
     } else {
       closeNav(false);
@@ -224,18 +233,21 @@
   window.Admin = {
     icon: icon,
     navigate: function (id) {
-      if (Object.hasOwn(pages, id)) navigate(new URL(id === 'selection' || id === 'compare' ? '/' + id : '/#' + id, location.origin));
+      if (Object.hasOwn(pages, id)) navigate(new URL(id === 'selection' || id === 'compare' || id === 'reports' ? '/' + id : '/#' + id, location.origin));
+    },
+    showReport: function (runId) {
+      navigate(new URL('/reports?run=' + encodeURIComponent(runId), location.origin));
     },
     onView: function (id, handler) {
       viewHandlers[id] = handler;
       if (id === activeView) handler();
     },
-    refreshView: function () { if (viewHandlers[activeView]) viewHandlers[activeView](); },
+    refreshView: function () { if (viewHandlers[activeView]) viewHandlers[activeView](true); },
     setRunState: function (run) {
       var running = run.status === 'running';
       document.getElementById('nav-running-count').hidden = !running;
       document.getElementById('statusdot').className = 'dot ' + (running ? 'on' : run.status === 'error' ? 'error' : 'off');
-      document.getElementById('statuslabel').textContent = running ? '测试运行中' : run.status === 'error' ? '运行失败' : '服务就绪';
+      document.getElementById('statuslabel').textContent = running ? '测试中' : run.status === 'error' ? '测试失败' : '可以测试';
     }
   };
   document.querySelectorAll('[data-icon]').forEach(function (el) { el.innerHTML = icon(el.dataset.icon); });

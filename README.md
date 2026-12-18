@@ -2,7 +2,7 @@
 
 一个**零依赖**的多模型能力评测工具：不用 `npm install`，Node 22.18+ 直接跑 `.ts`，内置确定性的判分逻辑和单文件 HTML 报告。
 
-新版工作台包含 **67 道题、三种评测方案、能力与可靠性分析、历史记录和 CSV / JSON 导出**。报告保留原始逐题分数，同时展示维度均衡分、采样通过率、不稳定题占比、调用失败率、按题自助区间与同题配对差值。[查看评分方法与结论限制](docs/evaluation-methodology.md)。
+新版工作台包含 **67 道日常题、项目修复 4 题、独立留出 7 题、业务留出 10 题，以及六种评测方案、能力与可靠性分析、历史记录和 CSV / JSON 导出**。报告保留原始逐题分数，同时展示维度均衡分、采样通过率、不稳定题占比、调用失败率、按题自助区间与同题配对差值。[查看评分方法与结论限制](docs/evaluation-methodology.md)。
 
 - **三种协议一个接口**：OpenAI 兼容（含 DeepSeek、通义、vLLM 等）、Anthropic 原生、本地 Ollama。
 - **不靠 LLM 当裁判**：数值、结构、格式、代码执行全部可程序化验证，同一输入得到同一分数。
@@ -114,6 +114,12 @@ start reports\<runId>\report.html
 
 `src/tasks/advanced.ts` 新增 10 道五维各 2 题的进阶难题，全部随运行种子变化：七人七位约束排班唯一解、固定订货成本最优采购计划、规则优先级报销审批 JSON、多轮修订公告、模板渲染器、LFU 缓存、多文档冲突裁决、双日志关联统计、五跳工具链与瞬态重试、工具输出提示注入与只读克制。`challenge` 方案会自动包含它们，`full` 方案共 67 题。
 
+### 业务留出题集（`--profile business`）
+
+`src/tasks/business.ts` 提供 10 道原创业务任务，五个维度各 2 题，默认不混入 `full`、`quick` 或 `challenge`：盈亏平衡与税额计算、报销字段提取、多版本审批覆盖、折扣按权重分摊、总账聚合、合同生效版本裁决、银行流水重复项核对、费用审批顺序、供应商核验，以及支付超时后的幂等查询。数值与单据随种子变化，所有结果都通过确定性程序检查或受限代码测试判分。
+
+这是公开的本地业务留出题集，不包含真实客户数据，也不能单独证明模型能完成开放式的企业流程。建议把它作为调参结束后的业务工作流回归检查，并与自己的私有数据处理评测分开记录。
+
 ### 参数化与种子
 
 难题按运行种子（`run.seed`，默认 `20260101`）生成：数字、人名、规模、约束都会随种子变，
@@ -175,13 +181,16 @@ node scripts/grader-matrix.ts                        # 构造用例的新旧对�
 node src/cli.ts run -c config/models.demo.json --profile quick
 node src/cli.ts run -c config/models.mock.json --profile full --repeat 3 --seed 777
 node src/cli.ts run -c config/models.mock.json --profile challenge
+node src/cli.ts run -c config/models.mock.json --profile business
+node src/cli.ts tasks --profile business
 node src/cli.ts analyze --input reports/<runId>
 ```
 
-`quick` 每个维度选 2 题，用于试跑；`full` 覆盖全部 67 题；`challenge` 包含困难题、10 道进阶难题与五道应用题。每次运行自动写出 `analysis.json`，报告中的分析表支持 CSV 下载。网页默认每题采样 3 次，命令行保持原有默认值 1；种子、方案、计划题目列表与题集版本会记录在结果中。重复采样会增加调用量；工具题与重试可能产生更多网络请求。
+`quick` 每个维度选 2 题，用于试跑；`full` 覆盖全部 67 道日常题；`challenge` 包含困难题、进阶难题与应用题；`holdout`、`project` 与 `business` 分别运行各自的独立题集。每次运行自动写出 `analysis.json`，报告中的分析表支持 CSV 下载。网页默认每题采样 3 次，命令行保持原有默认值 1；种子、方案、计划题目列表与题集版本会记录在结果中。重复采样会增加调用量；工具题与重试可能产生更多网络请求。
 
 ```
 node src/cli.ts run       跑评测并生成报告
+node src/cli.ts resume    断点续跑，或重跑失败/指定样本
 node src/cli.ts serve     启动本地网页控制台（配置模型 / 试连 / 开跑）
 node src/cli.ts tasks     列出题集（--json 机器可读）
 node src/cli.ts report    从 results.json 重新生成 HTML
@@ -254,8 +263,44 @@ node src/cli.ts calibrate --input reports/<runId>   # 按实测通过率校准�
 
 - **限流与重试**：收到 429/503 时优先遵循 `Retry-After`（支持秒数与 HTTP 日期，单次最长等待 120 秒），并让同一供应商 origin 的其他请求共享冷却时间。`--provider-concurrency <n>` 或配置里的 `run.providerConcurrency`（1–32）可限制同一供应商接口的并发请求数，未设置时不额外限制。
 - **参数兼容**：若供应商因模型不支持某参数返回 400（例如推理模型拒绝 `temperature`、要求用 `max_completion_tokens` 代替 `max_tokens`，或 thinking 模式限制温度），适配器会自动移除或改名该参数并重试，后续请求记住调整；调整记录写入执行日志和逐题记录。`params` 中显式设置的 `tool_choice` 不会被默认的 `auto` 覆盖。
-- **费用上限**：`--max-cost <n>` 或 `run.maxCost` / 控制台「费用上限」按各模型 `pricing` 估算累计费用，达到上限后不再发起新采样，已完成的题目保留，`results.json` 记录 `stopReason`。启用上限要求所有参评模型都配置了同一币种的单价；缺少完整用量的响应无法计入上限，结束时会在日志中给出警告。
+- **费用上限**可通过 `--max-cost <n>`、`run.maxCost` 或控制台设置。所有参评模型须配置同一币种的 `pricing`。剩余额度不足以预留下一次请求时，评测停止发起新请求，保留已完成的样本，并在 `results.json` 中记录 `stopReason`。
+- **请求的输出上限**优先采用运行配置，其次采用模型配置。启用费用控制且两处都未设置时，OpenAI 兼容接口默认发送 4096，Anthropic 和 Ollama 默认发送 2048。若接口拒绝上限，适配器不会改发无限制请求。若回报的输出量超限，评测按回报用量记账并停止新请求。输入令牌数是估算值，实际账单仍以供应商为准。
+- **发起前预留**按输入估算、所有候选的输出上限和 HTTP 重试次数计算，计入其他在途请求的预留。返回有效用量后按实际用量结算并退回差额。明确未计费的 4xx/429 释放预留。网络中断、5xx 或响应缺失用量时保守记账，即使重试成功也保留前次未知费用，金额在 `results.json.costControl`、分析报告与日志中单列。
 - **启动前估算**：控制台预检会返回按题面字符数、典型输出与输出令牌上限计算的粗估费用区间；估算不含工具多轮、失败重试与缓存优惠。报告中的估算费用在配置 `cachedInputPerMillion` 后按该单价计算缓存命中 token，否则按标准输入价估算。
+
+---
+
+## 断点续跑与按样本重试
+
+每个“模型 × 题目 × 采样序号”在完成后立即原子写入 `checkpoint-samples/`，费用账本与不可变运行指纹写入 `checkpoint.json`。人工停止、费用上限或进程中断后，可复用原 `runId` 和目录继续：
+
+```bash
+# 默认只补缺失样本；并发可按当前机器调整
+node src/cli.ts resume --input reports/<runId> -c config/models.json
+
+# 只重跑已保存的失败、超时、限流等异常样本
+node src/cli.ts resume --input reports/<runId> -c config/models.json --retry failed
+
+# 只重跑第 2、4 次采样；序号从 1 开始
+node src/cli.ts resume --input reports/<runId> -c config/models.json --samples 2,4
+
+# 调高续跑后的费用上限
+node src/cli.ts resume --input reports/<runId> -c config/models.json --max-cost 25
+```
+
+同一运行目录一次只允许一个评测或续跑进程写入。续跑从当前配置文件读取最新密钥，并校验运行代码、题面哈希、模型身份、采样参数与费用币种。这些内容变化时需新建运行。`concurrency` 和 `maxCost` 可单独调整。续跑保留原启动时间、事件序号、已完成样本和累计费用，重新生成的报告仍写回原目录。
+
+默认只补缺失样本。`--retry failed` 只重跑已保存的失败样本，与 `--samples` 合用时取交集。取消的尝试保留诊断记录，不计入已完成数，也不会覆盖原样本。计划中仍有缺失样本时，检查点保持 `stopped`，可再次执行默认续跑补齐。
+
+---
+
+## 判分质量门禁
+
+```bash
+npm run gate:graders
+```
+
+门禁覆盖日常、留出、项目和业务题集的多个种子。参考实现须稳定获得满分，所有正例和负例的分数都必须是 [0, 1] 内的有限数，且仅满分时 `passed` 为真。负例包括空答、空白、哨兵、题面回显、工具证据缺失、严格 JSON 尾随垃圾、纯数字与分数相邻错值。门禁还会检查参数化题面是否随种子改变。CI 在 `npm test` 后执行该门禁。
 
 ---
 
@@ -271,6 +316,7 @@ node src/cli.ts serve --port 8080 -c config/models.json
 - **配置模型**：选协议 → 填 baseUrl（自动带默认值）→ 填 Key → 点「拉取列表」从供应商读取可用模型名 → 保存。写回的是同一份 `config/models.json`，命令行与网页共用。
 - **试连**：发一条极短请求，直接显示延迟与返回内容，失败给出具体原因（`ECONNREFUSED`、401、超时）。
 - **发起评测**：勾模型、勾维度、设并发和温度 → 开始。进度条、逐条结果、各模型总分实时刷新；完成后给全量报告与每个模型专属报告的链接。
+- **题集管理**：在「题集管理」查看内置题集的题目内容、工具与判定方式，也可以导入 JSON 题集；导入后可在新建测试的「测试方案」中选择，或在命令行使用 `--profile custom:<题集id>`。导入题集只支持声明式判定（`exact`、`oneOf`、`contains`、`regex`、`json`、`number`），不会执行文件中的代码，保存在配置文件的 `taskSets` 字段中。
 - **停止**：已发出的调用会跑完，未开始的不再发起，报告只含已完成的题目。
 - **安全**：只监听 `127.0.0.1`；校验 Host 头防 DNS rebinding；密钥只回传尾号 `••••1234`，从不回传明文。
 
@@ -288,7 +334,9 @@ node src/cli.ts serve --port 8080 -c config/models.json
 report.html              全量报告：概览 + 每个模型一个独立视图
 report-<modelId>.html    单模型报告（加 --split 时生成，可单独发给别人）
 results.json             完整结果（含每次调用的时延、token、对话往返）
-raw.jsonl                逐条追加，长跑中途崩溃也不会丢已完成的部分
+raw.jsonl                按最终结果原子重建；逐样本断点位于下一项
+checkpoint.json          计划指纹、状态、控制参数与费用账本（不含密钥）
+checkpoint-samples/      每个模型/题目/采样序号的独立原子结果
 ```
 
 ### 定时清理

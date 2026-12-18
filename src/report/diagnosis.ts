@@ -229,7 +229,7 @@ export const DIAGNOSIS_JS = `
     var panel = document.getElementById('diagnosis-panel'); if (panel) panel.remove();
     panel = document.createElement('section'); panel.id = 'diagnosis-panel'; panel.className = 'diagnosis-panel';
     panel.innerHTML = '<h3>本次结果与证据</h3><span class="category">' + esc(category(a)) + '</span>' +
-      (attempts.length>1?'<p class="note">当前查看第 '+(attemptIndex+1)+' / '+attempts.length+' 次采样；整题平均得分 '+Math.round(r.score*100)+'%。</p>':'')+
+      ((r.plannedSamples || attempts.length)>1?'<p class="note">当前查看第 '+esc(a.sampleNumber || attemptIndex+1)+' / '+esc(r.plannedSamples || attempts.length)+' 次采样；整题平均得分 '+Math.round(r.score*100)+'%。</p>':'')+
       '<p><b>本次采样评分：</b>' + Math.round(a.score*100) + '% <b>具体扣分项：</b></p><pre>' + esc(evidence) + '</pre>' +
       '<div class="diag-grid"><div><strong>题目要求</strong><pre>' + esc(t.prompt) + '</pre></div><div><strong>模型原文</strong><pre>' + esc(output===undefined?'未记录输出':output||'（空输出）') + '</pre></div></div>' +
       (expected!==undefined?'<details class="review-extra"><summary>查看判分器参考值</summary><p class="note">这是原判分器记录的参考值，复核仍以题目要求为准。</p><pre>'+esc(expected)+'</pre></details>':'')+
@@ -242,7 +242,7 @@ export const DIAGNOSIS_JS = `
       {id:'misjudged',title:'误判',help:execution?'失败记录有误':'应判'+(a.passed?'未通过':'通过')},
       {id:'disputed',title:'有争议',help:'待进一步确认'}];
     form.innerHTML = '<h3>人工复核</h3><p class="note">核对证据 → 选择结论与常用原因 → 保存。复核记录独立保存。</p>' +
-      (attempts.length > 1 ? '<label>采样次数<select id="review-attempt">' + attempts.map(function (_,i) { return '<option value="' + i + '"' + (i===attemptIndex?' selected':'') + '>第 ' + (i+1) + ' 次</option>'; }).join('') + '</select></label>' : '') +
+      (attempts.length > 1 ? '<label>采样次数<select id="review-attempt">' + attempts.map(function (sample,i) { return '<option value="' + i + '"' + (i===attemptIndex?' selected':'') + '>第 ' + esc(sample.sampleNumber || i+1) + ' 次</option>'; }).join('') + '</select></label>' : '') +
       '<aside class="review-guide" aria-label="复核提示"><strong>这类样本先核对什么</strong><ul>'+checks.map(function(check){return '<li>'+esc(check)+'</li>'}).join('')+'</ul></aside>'+
       '<p id="review-verdict-label"><b>复核结论</b><span class="note"> · “判对”指自动判分正确</span></p><input type="hidden" id="review-verdict" value="'+esc(review.verdict||'')+'">'+
       '<div class="review-verdicts" role="group" aria-labelledby="review-verdict-label">'+decisions.map(function(choice){return '<button type="button" id="review-'+choice.id+'" data-review-verdict="'+choice.id+'" aria-pressed="'+(review.verdict===choice.id)+'"><strong>'+choice.title+'</strong><small>'+choice.help+'</small></button>'}).join('')+'</div>'+

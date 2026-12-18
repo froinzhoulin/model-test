@@ -6,8 +6,9 @@ import { answerNumber, combine } from '../src/checkers/index.ts'
 import { parseCsv } from '../src/checkers/formats.ts'
 import { findPython } from '../src/checkers/codeRunner.ts'
 import { classifyFailure } from '../src/failures.ts'
+import { buildBusinessTasks } from '../src/tasks/business.ts'
 
-const tasks = [...ALL_TASKS, ...selectTasks({ profile: 'holdout' }), ...selectTasks({ profile: 'project' })]
+const tasks = [...ALL_TASKS, ...selectTasks({ profile: 'holdout' }), ...selectTasks({ profile: 'project' }), ...buildBusinessTasks(20260101)]
 function replay(task: Task, script = task.mock!): CheckContext {
   const ctx: CheckContext = { task, output: '', messages: [], toolCalls: [], toolResults: [], transcript: [] }
   const impl = task.createToolImpl?.() ?? task.toolImpl

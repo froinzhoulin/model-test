@@ -6,12 +6,14 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { findPython } from './checkers/codeRunner.ts'
 import { analyzeReport } from './analysis.ts'
-import { loadConfig, stripBom } from './config.ts'
+import { loadConfig, readRawConfig, stripBom } from './config.ts'
 import { startConsole } from './console/server.ts'
 import { renderReport, suggestDifficulty } from './report/html.ts'
 import { applyRejudge, rejudgeRun } from './rejudge.ts'
 import { runEvaluation } from './runner.ts'
-import { ALL_TASKS, selectTasks, tasksByDimension, validateTaskSet } from './tasks/index.ts'
+import { ALL_TASKS, allProfileTasks, selectTasks, tasksByDimension, validateTaskSet, DEFAULT_SEED } from './tasks/index.ts'
+import { isKnownProfile, selectTasksForProfile } from './taskSets.ts'
+import { readResumeManifest, resumeEvaluation } from './resume.ts'
 import type { Dimension, RunConfig, RunReport } from './types.ts'
 import { DIMENSIONS, DIMENSION_LABELS } from './types.ts'
 import { EXAMPLE_CONFIG, MOCK_CONFIG, README } from './templates.ts'
@@ -70,6 +72,7 @@ ${color.bold('模型能力评测台')} v${VERSION}
 
 命令:
   run       跑一次评测并生成报告
+  resume    从运行目录断点续跑，或定向重跑失败/指定样本
   serve     启动本地控制台（网页里配置模型、试连、发起评测）
   tasks     列出题集
   report    从已有 results.json 重新生成 HTML
@@ -95,21 +98,29 @@ run 选项:
       --repeat <n>         每题重复采样次数（默认 1），用于统计 pass@1 / pass@n
       --seeds <a,b,c>      多种子复测，固定题仅运行一次
       --seed <n>           题目生成种子（换种子即换一套参数化难题）
-      --profile <name>     full 全量 / quick 快速 / challenge 应用挑战
+      --profile <name>     full 全量 / quick 快速 / challenge 应用挑战 / holdout 留出 / project 项目修复 / business 业务留出 / custom:<题集id> 导入题集
       --provider-concurrency <n> 同一供应商接口最大并发数（默认不额外限制）
       --max-cost <n>       费用上限（按配置单价估算，达到后不再发起新的采样）
-      --split              额外为每个模型单独导出一份 HTML
   -o, --out <dir>          报告根目录（默认 reports）
 
   rejudge 选项:
       --input <dir>        运行目录（默认最近一次）
       --all                显示全部条目，不只显示分数变化的
 
+resume 选项:
+      --input <dir>        原运行目录（默认最近一次）
+  -c, --config <path>      当前模型配置（用于读取最新密钥；模型身份须与原运行一致）
+      --retry <mode>       missing（默认，只补缺失）/ failed（失败、超时、限流）/ all
+      --samples <a,b>      只重跑指定 1 起始采样序号
+      --concurrency <n>    调整后续调度并发
+      --max-cost <n>       调整或补充费用上限
+
 示例:
   node src/cli.ts run -c config/models.mock.json
   node src/cli.ts run -c config/models.json -d reasoning,coding
   node src/cli.ts run -c config/models.json --models gpt-4o-mini --concurrency 8
   node src/cli.ts rejudge --input reports/20261023-130921
+  node src/cli.ts resume --input reports/20261023-130921 -c config/models.json --retry failed
 `)
 }
 
@@ -214,25 +225,34 @@ async function cmdRun(flags: Record<string, string | boolean | undefined>): Prom
   }
 
   if(flags.seeds) config.seeds=String(flags.seeds).split(',').map(Number)
-  const tasks = selectTasks({
-    seeds: config.seeds,
-    profile: (flags.profile ?? config.profile ?? 'full') as RunConfig['profile'],
-    dimensions: config.dimensions,
-    taskIds: config.taskIds,
-    seed: config.seed,
-  })
-  config.profile = (flags.profile ?? config.profile ?? 'full') as RunConfig['profile']
-  if (!['full', 'quick', 'challenge', 'holdout', 'project'].includes(config.profile!)) {
-    logger.error('--profile 可选 full / quick / challenge / holdout')
+  const profile = (flags.profile ?? config.profile ?? 'full') as RunConfig['profile']
+  const customTaskSets = config.taskSets ?? []
+  if (!isKnownProfile(profile, customTaskSets)) {
+    logger.error('--profile 可选 full / quick / challenge / holdout / project / business / custom:<题集id>')
     return 1
   }
+  let tasks
+  try {
+    tasks = selectTasksForProfile({
+      seeds: config.seeds,
+      profile,
+      dimensions: config.dimensions,
+      taskIds: config.taskIds,
+      seed: config.seed,
+    }, customTaskSets)
+  } catch (err) {
+    logger.error((err as Error).message)
+    return 1
+  }
+  config.profile = profile
   if (tasks.length === 0) {
     logger.error('筛选后没有可执行的题目，请检查 --dimensions / --tasks。')
     logger.info(`可用题目：${ALL_TASKS.map((t) => t.id).join(', ')}`)
     return 1
   }
 
-  const knownIds = new Set(ALL_TASKS.map((t) => t.id))
+  const scopedTasks = profile.startsWith('custom:') ? selectTasksForProfile({ profile }, customTaskSets) : allProfileTasks(config.seeds?.[0] ?? config.seed ?? DEFAULT_SEED)
+  const knownIds = new Set(scopedTasks.map((t) => t.id))
   const unknown = (config.taskIds ?? []).filter((id) => !knownIds.has(id))
   if (unknown.length) {
     logger.warn(`忽略了未知题目 id：${unknown.join(',')}`)
@@ -256,20 +276,89 @@ async function cmdRun(flags: Record<string, string | boolean | undefined>): Prom
   const reportPath = path.join(outcome.outputDir, 'report.html')
   await writeFile(reportPath, renderReport(outcome.report), 'utf8')
 
-  if (flags.split) {
-    for (const m of outcome.report.models) {
-      const safe = m.modelId.replace(/[^\w.-]/g, '_')
-      const file = path.join(outcome.outputDir, `report-${safe}.html`)
-      await writeFile(file, renderReport(outcome.report, { singleModelId: m.modelId }), 'utf8')
-      logger.info(`单模型报告：${file}`)
-    }
-  }
+  if (flags.split) logger.warn('--split 已停用，所有模型的结果都在同一份报告中。')
 
   printSummary(outcome.report, logger)
   logger.plain('')
   logger.success(`报告已生成：${reportPath}`)
   logger.info(`原始数据：${path.join(outcome.outputDir, 'results.json')}`)
   logger.info(`逐条日志：${path.join(outcome.outputDir, 'raw.jsonl')}`)
+  return 0
+}
+
+async function cmdResume(flags: Record<string, string | boolean | undefined>): Promise<number> {
+  const logger = createLogger()
+  const input = flags.input ? String(flags.input) : await latestRunDir()
+  if (!input) {
+    logger.error('没有找到可续跑的运行记录，请用 --input 指定运行目录')
+    return 1
+  }
+  const runDir = path.resolve(input)
+  let manifest
+  try {
+    manifest = await readResumeManifest(runDir)
+  } catch (error) {
+    logger.error((error as Error).message)
+    return 1
+  }
+  const retry = String(flags.retry ?? 'missing') as 'missing' | 'failed' | 'all'
+  if (!['missing', 'failed', 'all'].includes(retry)) {
+    logger.error('--retry 可选 missing / failed / all')
+    return 1
+  }
+  let concurrency: number | undefined
+  if (flags.concurrency !== undefined) {
+    concurrency = Number(flags.concurrency)
+    if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 32) {
+      logger.error('--concurrency 必须是 1–32 的整数')
+      return 1
+    }
+  }
+  let maxCost: number | undefined
+  if (flags['max-cost'] !== undefined) {
+    maxCost = Number(flags['max-cost'])
+    if (!Number.isFinite(maxCost) || maxCost <= 0) {
+      logger.error('--max-cost 必须是大于 0 的数字')
+      return 1
+    }
+  }
+  let sampleIndexes: number[] | undefined
+  if (flags.samples !== undefined && flags.samples !== false) {
+    sampleIndexes = String(flags.samples).split(',').map(part => Number(part.trim()))
+    if (!sampleIndexes.length || sampleIndexes.some(index => !Number.isSafeInteger(index) || index < 1)) {
+      logger.error('--samples 必须是逗号分隔的正整数采样序号')
+      return 1
+    }
+    sampleIndexes = [...new Set(sampleIndexes)]
+  }
+  const configPath = String(flags.config ?? 'config/models.json')
+  if (!existsSync(configPath)) {
+    logger.error(`找不到配置文件：${configPath}`)
+    return 1
+  }
+  logger.info(`断点：${manifest.runId}（${manifest.status === 'complete' ? '已完成' : manifest.status === 'stopped' ? '已停止' : '未完成'}），${manifest.plan.taskIds.length} 题 × ${manifest.plan.modelIds.length} 模型 × ${manifest.plan.selection.repeat} 次`)
+  if (manifest.stopReason) logger.info(`上次停止原因：${manifest.stopReason}`)
+  let outcome
+  try {
+    outcome = await resumeEvaluation({
+      runDir,
+      configPath,
+      logger,
+      retry,
+      ...(sampleIndexes ? { sampleIndexes } : {}),
+      ...(concurrency !== undefined ? { concurrency } : {}),
+      ...(maxCost !== undefined ? { maxCost } : {}),
+    })
+  } catch (error) {
+    logger.error((error as Error).message)
+    return 1
+  }
+  const reportPath = path.join(outcome.outputDir, 'report.html')
+  await writeFile(reportPath, renderReport(outcome.report), 'utf8')
+  if (flags.split) logger.warn('--split 已停用，所有模型的结果都在同一份报告中。')
+  printSummary(outcome.report, logger)
+  logger.success(`续跑结果已写入：${reportPath}`)
+  logger.info(`断点样本：${path.join(outcome.outputDir, 'checkpoint-samples')}`)
   return 0
 }
 
@@ -310,10 +399,19 @@ function printSummary(report: RunReport, logger: ReturnType<typeof createLogger>
 }
 
 async function cmdTasks(flags: Record<string, string | boolean | undefined>): Promise<number> {
+  const profile = String(flags.profile ?? 'full') as RunConfig['profile']
+  const customTaskSets = profile.startsWith('custom:')
+    ? (await readRawConfig(String(flags.config ?? 'config/models.json'))).taskSets ?? []
+    : []
+  if (!isKnownProfile(profile, customTaskSets)) {
+    console.error('--profile 可选 full / quick / challenge / holdout / project / business / custom:<题集id>')
+    return 1
+  }
+  const tasks = selectTasksForProfile({ profile, seed: flags.seed !== undefined ? Number(flags.seed) : DEFAULT_SEED }, customTaskSets)
   if (flags.json) {
     console.log(
       JSON.stringify(
-        ALL_TASKS.map((t) => ({
+        tasks.map((t) => ({
           id: t.id,
           dimension: t.dimension,
           title: t.title,
@@ -328,13 +426,13 @@ async function cmdTasks(flags: Record<string, string | boolean | undefined>): Pr
     return 0
   }
 
-  const stats = tasksByDimension()
+  const stats = tasksByDimension(tasks)
   const logger = createLogger()
-  logger.plain(color.bold(`共 ${ALL_TASKS.length} 道题`))
+  logger.plain(color.bold(`共 ${tasks.length} 道题（${profile}）`))
   logger.plain('')
 
   for (const dim of DIMENSIONS) {
-    const list = ALL_TASKS.filter((t) => t.dimension === dim)
+    const list = tasks.filter((t) => t.dimension === dim)
     if (!list.length) continue
     logger.plain(`${color.bold(DIMENSION_LABELS[dim])} ${color.gray(`(${list.length} 题)`)}`)
     for (const t of list) {
@@ -350,7 +448,7 @@ async function cmdTasks(flags: Record<string, string | boolean | undefined>): Pr
   }
 
   logger.plain(color.gray(Object.entries(stats).map(([k, v]) => `${k}=${v}`).join('  ')))
-  const protocolCount = ALL_TASKS.filter((t) => usesAnswerProtocol(t.prompt)).length
+  const protocolCount = tasks.filter((t) => usesAnswerProtocol(t.prompt)).length
   logger.plain(color.gray(`其中 ${protocolCount} 题使用答案协议（最后一行输出「答案：X」）`))
   return 0
 }
@@ -783,6 +881,8 @@ async function main(): Promise<number> {
       concurrency: { type: 'string' },
       temperature: { type: 'string' },
       repeat: { type: 'string' },
+      samples: { type: 'string' },
+      retry: { type: 'string' },
       seeds: { type: 'string' },
       seed: { type: 'string' },
       profile: { type: 'string' },
@@ -826,6 +926,8 @@ async function main(): Promise<number> {
     }
     case 'run':
       return cmdRun(flags)
+    case 'resume':
+      return cmdResume(flags)
     case 'tasks':
       return cmdTasks(flags)
     case 'report':
